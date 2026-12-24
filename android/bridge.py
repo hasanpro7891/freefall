@@ -754,7 +754,7 @@ async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, write
 
 
 async def serve(host: str, port: int, svc: BridgeService) -> None:
-    server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), host, port)
+    server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), host, port, reuse_address=True)
     print(f"\n==========================================", flush=True)
     print(f" SERVER RUNNING: http://127.0.0.1:{port}", flush=True)
     print(f"==========================================\n", flush=True)

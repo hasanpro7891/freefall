@@ -31,6 +31,8 @@ else
 fi
 
 echo "[4/4] Freefall Android sunucusu başlatılıyor -> http://127.0.0.1:8765"
+pkill -f "^[^ ]*python[^ ]* android/bridge\.py" 2>/dev/null || true
+sleep 0.3
 if command -v termux-open-url >/dev/null 2>&1; then
   (sleep 1.5 && termux-open-url "http://127.0.0.1:8765" >/dev/null 2>&1 || true) &
 elif command -v am >/dev/null 2>&1; then

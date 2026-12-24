@@ -39,16 +39,18 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 ENV_FILE = ROOT / ".env"
+HOME_ENV_FILE = Path.home() / ".freefall.env"
 
 
 def _load_env_file() -> None:
-    if not ENV_FILE.is_file():
-        return
-    for line in ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
-        s = line.strip()
-        if s and not s.startswith("#") and "=" in s:
-            k, _, v = s.partition("=")
-            os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
+    for ef in (ENV_FILE, HOME_ENV_FILE):
+        if not ef.is_file():
+            continue
+        for line in ef.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s and not s.startswith("#") and "=" in s:
+                k, _, v = s.partition("=")
+                os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
 
 
 _load_env_file()
@@ -254,22 +256,25 @@ def _png_dimensions(raw: bytes) -> tuple[int, int]:
 
 def _save_env_var(key: str, value: str) -> None:
     os.environ[key] = value
-    lines = ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines() if ENV_FILE.is_file() else []
-    out: list[str] = []
-    replaced = False
-    for line in lines:
-        if line.strip().startswith(f"{key}="):
-            out.append(f"{key}={value}")
-            replaced = True
-        else:
-            out.append(line)
-    if not replaced:
-        out.append(f"{key}={value}")
-    ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
-    try:
-        ENV_FILE.chmod(0o600)
-    except OSError:
-        pass
+    for target_file in (ENV_FILE, HOME_ENV_FILE):
+        try:
+            lines = (
+                target_file.read_text(encoding="utf-8", errors="ignore").splitlines() if target_file.is_file() else []
+            )
+            out: list[str] = []
+            replaced = False
+            for line in lines:
+                if line.strip().startswith(f"{key}="):
+                    out.append(f"{key}={value}")
+                    replaced = True
+                else:
+                    out.append(line)
+            if not replaced:
+                out.append(f"{key}={value}")
+            target_file.write_text("\n".join(out) + "\n", encoding="utf-8")
+            target_file.chmod(0o600)
+        except OSError:
+            pass
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -1467,21 +1472,128 @@ async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, write
             pass
 
 
-async def serve(host: str, port: int, svc: BridgeService) -> None:
+def _open_android_browser(url: str) -> None:
+    if shutil.which("termux-open-url"):
+        subprocess.run(["termux-open-url", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif shutil.which("am"):
+        subprocess.run(
+            ["am", "start", "-a", "android.intent.action.VIEW", "-d", url],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
+def _looks_like_api_key(text: str) -> str | None:
+    s = text.strip()
+    if " " in s or len(s) < 20:
+        return None
+    if s.startswith("AIza"):
+        return "gemini"
+    if s.startswith("sk-or-"):
+        return "openrouter"
+    if s.startswith("sk-ant-"):
+        return "anthropic"
+    if s.startswith("sk-"):
+        return "openai"
+    return None
+
+
+async def _terminal_repl(svc: BridgeService) -> None:
+    if not sys.stdin or not sys.stdin.isatty():
+        return
+    cfg = _resolve_config(svc.provider_override)
+    if not _has_provider_key(cfg):
+        print("👉 İPUCU: API anahtarınızı (AIza... / sk-or-... / sk-...) direkt buraya yapıştırıp Enter'a basabilirsiniz!\n", flush=True)
+    while True:
+        try:
+            line = await asyncio.to_thread(sys.stdin.readline)
+        except Exception:
+            return
+        if not line:
+            return
+        text = line.strip()
+        if not text:
+            continue
+        if svc._confirm_future and not svc._confirm_future.done():
+            low = text.lower()
+            if low in ("e", "evet", "y", "yes", "onayla"):
+                svc.answer_confirm(True)
+                print("✓ Onaylandı.", flush=True)
+                continue
+            if low in ("h", "hayir", "hayır", "n", "no", "reddet"):
+                svc.answer_confirm(False)
+                print("✗ Reddedildi.", flush=True)
+                continue
+        key_vendor = _looks_like_api_key(text)
+        if key_vendor:
+            _save_env_var(VENDOR_KEY_ENV[key_vendor], text)
+            spec = VENDOR_DEFAULT_SPEC[key_vendor]
+            _save_env_var("FREEFALL_PROVIDER", spec)
+            svc.provider_override = spec
+            print(f"\n✓ {VENDOR_KEY_ENV[key_vendor]} kaydedildi (Model: {spec})! Şimdi mesaj veya görev yazın:\n", flush=True)
+            continue
+        low = text.lower()
+        if low in ("/drive", "drive"):
+            svc.mode = "drive"
+            print("✓ Mod: DRIVE (Canlı Telefon Kontrolü)", flush=True)
+            continue
+        if low in ("/dry", "dry", "dry-run"):
+            svc.mode = "dry-run"
+            print("✓ Mod: DRY-RUN (Test)", flush=True)
+            continue
+        if low in ("/stop", "stop", "dur"):
+            svc.stop()
+            continue
+        if svc.running:
+            print("⏳ Görev çalışıyor ('dur' yazarak durdurabilirsiniz).", flush=True)
+            continue
+        svc.start_run(text)
+        if svc._task:
+            await svc._task
+            print(f"\n🤖 Asistan: {svc.messages[-1]['text']}\n", flush=True)
+
+
+async def serve(host: str, port: int, svc: BridgeService, open_browser: bool = False) -> None:
     bind_host: Any = None if host in ("0.0.0.0", "") else host
-    try:
-        server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), bind_host, port, reuse_address=True)
-    except OSError:
-        server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), "0.0.0.0", port, reuse_address=True)
-    print("\n==============================================", flush=True)
-    print(f" SUNUCU HAZIR: http://127.0.0.1:{port}", flush=True)
-    print(f" Alternatif  : http://localhost:{port}", flush=True)
-    print("==============================================\n", flush=True)
+    server = None
+    chosen_port = port
+    for candidate in (port, port + 1, port + 2):
+        try:
+            server = await asyncio.start_server(
+                lambda r, w: _handle_client(svc, r, w), bind_host, candidate, reuse_address=True
+            )
+            chosen_port = candidate
+            break
+        except OSError:
+            try:
+                server = await asyncio.start_server(
+                    lambda r, w: _handle_client(svc, r, w), "0.0.0.0", candidate, reuse_address=True
+                )
+                chosen_port = candidate
+                break
+            except OSError:
+                continue
+    if server is None:
+        raise RuntimeError(f"Port {port}-{port+2} açılamadı!")
+
+    url = f"http://127.0.0.1:{chosen_port}"
+    print("\n========================================================", flush=True)
+    print(f" ✓ WEB ARAYÜZÜ HAZIR : {url}", flush=True)
+    print(f" ✓ TERMUX SOHBET     : Direkt buraya da yazabilirsiniz!", flush=True)
+    print(" ÖNEMLİ: Tarayıcıdayken Termux arka planda açık kalsın.", flush=True)
+    print("========================================================\n", flush=True)
     pil_tag = "pillow" if _PILImage is not None else "stdlib-png"
     http_tag = "httpx" if _HAS_HTTPX else "stdlib-https"
-    svc.log(f"Sunucu hazır -> http://127.0.0.1:{port} ({svc.shell.runner}, {pil_tag}, {http_tag})")
-    async with server:
-        await server.serve_forever()
+    svc.log(f"Sunucu hazır -> {url} ({svc.shell.runner}, {pil_tag}, {http_tag})")
+
+    if open_browser:
+        asyncio.get_running_loop().run_in_executor(None, _open_android_browser, url)
+    repl_task = asyncio.create_task(_terminal_repl(svc))
+    try:
+        async with server:
+            await server.serve_forever()
+    finally:
+        repl_task.cancel()
 
 
 def main() -> int:
@@ -1491,11 +1603,12 @@ def main() -> int:
     ap.add_argument("--runner", choices=["auto", "adb", "rish"], default=os.environ.get("FREEFALL_RUNNER", "auto"))
     ap.add_argument("--serial", help="ADB device serial (e.g. 127.0.0.1:37891)")
     ap.add_argument("--provider", help="Override Freefall provider spec (vendor:model)")
+    ap.add_argument("--open-browser", action="store_true", help="Open Android browser once HTTP server is listening")
     args = ap.parse_args()
 
     svc = BridgeService(runner=args.runner, serial=args.serial, provider=args.provider)
     try:
-        asyncio.run(serve(args.host, args.port, svc))
+        asyncio.run(serve(args.host, args.port, svc, open_browser=args.open_browser))
     except KeyboardInterrupt:
         svc.stop()
     return 0

@@ -644,12 +644,12 @@ async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, write
         parsed = urlsplit(target)
         path = parsed.path
 
-        if method == "GET" and path in ("/", "/index.html"):
+        if method in ("GET", "HEAD") and path in ("/", "/index.html"):
             html = UI_PATH.read_bytes() if UI_PATH.is_file() else b"<h1>Missing android/index.html</h1>"
-            await _send_http(writer, 200, "text/html; charset=utf-8", html)
+            await _send_http(writer, 200, "text/html; charset=utf-8", b"" if method == "HEAD" else html)
             return
-        if method == "GET" and path == "/manifest.json":
-            await _send_http(writer, 200, "application/manifest+json", MANIFEST_JSON)
+        if method in ("GET", "HEAD") and path == "/manifest.json":
+            await _send_http(writer, 200, "application/manifest+json", b"" if method == "HEAD" else MANIFEST_JSON)
             return
         if method == "GET" and path == "/api/state":
             qs = parse_qs(parsed.query)

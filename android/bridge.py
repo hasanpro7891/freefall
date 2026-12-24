@@ -21,12 +21,18 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+ENV_FILE = ROOT / ".env"
 try:
     from dotenv import load_dotenv
 
-    load_dotenv(ROOT / ".env")
+    load_dotenv(ENV_FILE)
 except ImportError:
-    pass
+    if ENV_FILE.is_file():
+        for _line in ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
+            _s = _line.strip()
+            if _s and not _s.startswith("#") and "=" in _s:
+                _k, _, _v = _s.partition("=")
+                os.environ.setdefault(_k.strip(), _v.strip().strip("\"'"))
 
 from PIL import Image  # noqa: E402
 
@@ -77,21 +83,45 @@ ANDROID_KEYS: dict[str, int] = {
 }
 
 FALLBACK_PROVIDERS = (
-    ("openrouter", "openrouter:anthropic/claude-haiku-5.5"),
-    ("gemini", "gemini:gemini-3.1-flash-lite"),
-    ("anthropic", "anthropic:claude-haiku-5-5"),
-    ("openai", "openai:gpt-6-luna"),
-    ("deepseek", "deepseek:deepseek-chat"),
+    ("gemini", "GEMINI_API_KEY", "gemini:gemini-2.5-flash"),
+    ("openrouter", "OPENROUTER_API_KEY", "openrouter:anthropic/claude-haiku-5.5"),
+    ("anthropic", "ANTHROPIC_API_KEY", "anthropic:claude-haiku-5-5"),
+    ("openai", "OPENAI_API_KEY", "openai:gpt-6-luna"),
+    ("deepseek", "DEEPSEEK_API_KEY", "deepseek:deepseek-chat"),
 )
+
+VENDOR_KEY_ENV = {v: env for v, env, _ in FALLBACK_PROVIDERS}
+VENDOR_DEFAULT_SPEC = {v: spec for v, _, spec in FALLBACK_PROVIDERS}
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 UI_PATH = Path(__file__).resolve().with_name("index.html")
+
+
+def _save_env_var(key: str, value: str) -> None:
+    os.environ[key] = value
+    lines = ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines() if ENV_FILE.is_file() else []
+    out: list[str] = []
+    replaced = False
+    for line in lines:
+        if line.strip().startswith(f"{key}="):
+            out.append(f"{key}={value}")
+            replaced = True
+        else:
+            out.append(line)
+    if not replaced:
+        out.append(f"{key}={value}")
+    ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
+    try:
+        ENV_FILE.chmod(0o600)
+    except OSError:
+        pass
 
 
 class AndroidShell:
     """Executes screen capture and `input` commands over `adb` or Shizuku `rish`."""
 
     def __init__(self, runner: str = "auto", serial: str | None = None, timeout_s: float = 8.0):
+        self.prefer = runner
         self.serial = serial or os.environ.get("ANDROID_SERIAL") or os.environ.get("FREEFALL_ADB_SERIAL")
         self.timeout_s = timeout_s
         self.runner = self._pick_runner(runner)
@@ -99,13 +129,26 @@ class AndroidShell:
     def _adb_base(self) -> list[str]:
         return ["adb", "-s", self.serial] if self.serial else ["adb"]
 
+    def is_connected(self) -> bool:
+        if self.runner == "rish":
+            return shutil.which("rish") is not None
+        if not shutil.which("adb"):
+            return False
+        try:
+            out = subprocess.check_output(
+                [*self._adb_base(), "get-state"], stderr=subprocess.DEVNULL, timeout=1.5, text=True
+            )
+            return "device" in out
+        except Exception:
+            return False
+
     def _pick_runner(self, prefer: str) -> str:
         if prefer in ("adb", "rish"):
             return prefer
         if shutil.which("adb"):
             try:
                 out = subprocess.check_output(
-                    [*self._adb_base(), "get-state"], stderr=subprocess.DEVNULL, timeout=2.0, text=True
+                    [*self._adb_base(), "get-state"], stderr=subprocess.DEVNULL, timeout=1.5, text=True
                 )
                 if "device" in out:
                     return "adb"
@@ -114,6 +157,10 @@ class AndroidShell:
         if shutil.which("rish"):
             return "rish"
         return "adb"
+
+    def refresh(self) -> str:
+        self.runner = self._pick_runner(self.prefer)
+        return self.runner
 
     def run(self, shell_cmd: str) -> str:
         argv = ["rish", "-c", shell_cmd] if self.runner == "rish" else [*self._adb_base(), "shell", shell_cmd]
@@ -133,7 +180,9 @@ class AndroidShell:
         raw = proc.stdout
         if proc.returncode != 0 or not raw:
             err = proc.stderr.decode("utf-8", "replace").strip() or f"exit {proc.returncode}"
-            raise RuntimeError(f"{self.runner} screencap failed: {err}")
+            raise RuntimeError(
+                f"{self.runner} screencap failed ({err}). Connect Wireless ADB or Shizuku first."
+            )
         if not raw.startswith(PNG_MAGIC) and raw.startswith(b"\x89PNG\r\r\n\x1a\r\n"):
             raw = raw.replace(b"\r\n", b"\n")
         idx = raw.find(PNG_MAGIC)
@@ -192,12 +241,12 @@ class AndroidCommandSink:
         return pt
 
     def _plan_shell(self, cmd: Command, frame: Frame | None) -> list[str]:
-        v, a = cmd.verb, cmd.args
+        v, a = cmd.args and cmd.verb or cmd.verb, cmd.args
         if v == "move":
+            prev_pt = self.pointer
             x, y = self._map_xy(frame, a["x"], a["y"])
             if self.held.button:
-                px, py = self.pointer
-                return [f"input swipe {px} {py} {x} {y} 120"]
+                return [f"input swipe {prev_pt[0]} {prev_pt[1]} {x} {y} 120"]
             return []
         if v in ("click", "double"):
             x, y = self._map_xy(frame, a["x"], a["y"])
@@ -213,13 +262,12 @@ class AndroidCommandSink:
             x, y = self._map_xy(frame, a["x"], a["y"])
             mapping = Mapping.for_frame(frame) if frame is not None else None
             sdx, sdy = mapping.scale_delta(a["dx"], a["dy"]) if mapping else (float(a["dx"]), float(a["dy"]))
-            # Positive dy scrolls down the page -> finger swipes upward.
             x2, y2 = self._clamp(x - sdx, y - sdy)
             return [f"input swipe {x} {y} {x2} {y2} 280"]
         if v == "type":
             text = str(a.get("text", ""))
             if not text.isascii():
-                raise ValueError("Android `input text` supports ASCII only; use on-screen keyboard for non-ASCII")
+                raise ValueError("Android `input text` supports ASCII only; tap on-screen keys for non-ASCII")
             cmds: list[str] = []
             parts = text.split("\n")
             for idx, seg in enumerate(parts):
@@ -324,11 +372,19 @@ def _resolve_config(provider_override: str | None = None) -> Config:
     cfg = load_config(None, {"provider": env_provider} if env_provider else {})
     vendor, _ = split_spec(cfg.provider)
     if not env_provider and cfg.api_key(vendor) is None:
-        for cand_vendor, cand_spec in FALLBACK_PROVIDERS:
+        for cand_vendor, _, cand_spec in FALLBACK_PROVIDERS:
             if cfg.api_key(cand_vendor):
                 cfg.provider = cand_spec
                 break
     return cfg
+
+
+def _has_provider_key(cfg: Config) -> bool:
+    vendor, _ = split_spec(cfg.provider)
+    if vendor in {"local", "fake", "ollama", "lmstudio", "vllm", "openai-compatible"}:
+        return True
+    mapped = {"google": "gemini", "claude": "anthropic", "gemini-computer-use": "gemini"}.get(vendor, vendor)
+    return cfg.api_key(mapped) is not None
 
 
 def _decider_has_key(cfg: Config, spec: str) -> bool:
@@ -373,6 +429,8 @@ class BridgeService:
             "running": self.running,
             "mode": self.mode,
             "runner": self.shell.runner,
+            "adb_ok": self.shell.is_connected(),
+            "has_key": _has_provider_key(cfg),
             "provider": cfg.provider,
             "status": self.status,
             "logs": self.logs[since:],
@@ -431,14 +489,15 @@ class BridgeService:
         capturer: Capturer | None = None
         sink: AndroidCommandSink | None = None
         try:
-            self.shell = AndroidShell(runner=self.shell.runner, serial=self.shell.serial)
+            self.shell.refresh()
+            if not _has_provider_key(cfg):
+                raise RuntimeError("Missing API key! Tap 'Setup' at top-right to paste your API key.")
             provider = get_provider(cfg.provider, cfg)
             decider_spec = cfg.decider if _decider_has_key(cfg, cfg.decider) else "local"
             decider = get_decider(decider_spec, cfg)
             tele = Telemetry(cfg.runs_dir, clock)
             display = DisplayGeometry(0, 0.0, 0.0, 1080.0, 2400.0, 1.0, True)
             backend = AndroidCaptureBackend(self.shell)
-            # Probe first frame immediately so DisplayGeometry matches actual phone screen.
             await asyncio.to_thread(backend.grab, display, cfg.max_edge)
 
             ring = FrameRing(cfg.ring_size)
@@ -550,10 +609,8 @@ MANIFEST_JSON = json.dumps(
 ).encode("utf-8")
 
 
-async def _send_http(
-    writer: asyncio.StreamWriter, status: int, content_type: str, body: bytes
-) -> None:
-    reasons = {200: "OK", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 500: "Error"}
+async def _send_http(writer: asyncio.StreamWriter, status: int, content_type: str, body: bytes) -> None:
+    reasons = {200: "OK", 400: "Bad Request", 404: "Not Found", 409: "Conflict", 500: "Error"}
     head = (
         f"HTTP/1.1 {status} {reasons.get(status, 'OK')}\r\n"
         f"Content-Type: {content_type}\r\n"
@@ -565,9 +622,7 @@ async def _send_http(
     await writer.drain()
 
 
-async def _handle_client(
-    svc: BridgeService, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-) -> None:
+async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     try:
         req_line = await asyncio.wait_for(reader.readline(), timeout=5.0)
         if not req_line:
@@ -608,6 +663,40 @@ async def _handle_client(
             return
 
         data = json.loads(raw_body.decode("utf-8") or "{}") if raw_body else {}
+
+        if path == "/api/config":
+            vendor = str(data.get("vendor", "")).strip().lower()
+            api_key = str(data.get("api_key", "")).strip()
+            provider_spec = str(data.get("provider", "")).strip()
+            if api_key and vendor in VENDOR_KEY_ENV:
+                _save_env_var(VENDOR_KEY_ENV[vendor], api_key)
+                if not provider_spec:
+                    provider_spec = VENDOR_DEFAULT_SPEC[vendor]
+                svc.log(f"[setup] Saved {VENDOR_KEY_ENV[vendor]} to .env")
+            if provider_spec:
+                _save_env_var("FREEFALL_PROVIDER", provider_spec)
+                svc.provider_override = provider_spec
+                svc.log(f"[setup] Provider set to {provider_spec}")
+
+            adb_pair = str(data.get("adb_pair", "")).strip()
+            pair_code = str(data.get("pair_code", "")).strip()
+            if adb_pair and pair_code and shutil.which("adb"):
+                proc = await asyncio.to_thread(
+                    subprocess.run, ["adb", "pair", adb_pair, pair_code], capture_output=True, text=True, timeout=10.0
+                )
+                svc.log(f"[adb pair] {(proc.stdout or proc.stderr).strip()}")
+
+            adb_connect = str(data.get("adb_connect", "")).strip()
+            if adb_connect and shutil.which("adb"):
+                proc = await asyncio.to_thread(
+                    subprocess.run, ["adb", "connect", adb_connect], capture_output=True, text=True, timeout=10.0
+                )
+                svc.shell.serial = adb_connect
+                svc.shell.refresh()
+                svc.log(f"[adb connect] {(proc.stdout or proc.stderr).strip()}")
+
+            await _send_http(writer, 200, "application/json", json.dumps(svc.snapshot()).encode())
+            return
 
         if path == "/api/mode":
             mode = str(data.get("mode", "")).lower()
@@ -666,8 +755,10 @@ async def _handle_client(
 
 async def serve(host: str, port: int, svc: BridgeService) -> None:
     server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), host, port)
-    print(f"Freefall Android bridge listening on http://{host}:{port} (open http://127.0.0.1:{port})", flush=True)
-    svc.log(f"Ready: runner={svc.shell.runner} mode={svc.mode}")
+    print(f"\n==========================================", flush=True)
+    print(f" SERVER RUNNING: http://127.0.0.1:{port}", flush=True)
+    print(f"==========================================\n", flush=True)
+    svc.log(f"Server ready on http://127.0.0.1:{port} (runner={svc.shell.runner}, mode={svc.mode})")
     async with server:
         await server.serve_forever()
 

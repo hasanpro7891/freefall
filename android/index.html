@@ -1,12 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="tr">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0f17">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.json">
   <title>Freefall Android</title>
   <style>
@@ -23,93 +22,59 @@
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
-      margin: 0;
-      padding: 0;
-      height: 100dvh;
-      max-height: 100dvh;
+      margin: 0; padding: 0;
+      height: 100dvh; max-height: 100dvh;
       overflow: hidden;
-      background: var(--bg);
-      color: var(--text);
+      background: var(--bg); color: var(--text);
       font-family: system-ui, -apple-system, Roboto, sans-serif;
     }
     .app {
-      display: flex;
-      flex-direction: column;
+      display: flex; flex-direction: column;
       height: 100dvh;
       padding: env(safe-area-inset-top, 8px) 10px env(safe-area-inset-bottom, 10px);
       gap: 8px;
     }
     header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding-top: 4px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 6px; padding-top: 4px;
     }
-    .status-box {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-    }
-    .title-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-weight: 700;
-      font-size: 16px;
-    }
-    .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--muted);
-      flex-shrink: 0;
-    }
+    .status-box { display: flex; flex-direction: column; min-width: 0; }
+    .title-row { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 16px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
     .dot.running { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-    .meta {
-      font-size: 12px;
-      color: var(--muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .header-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-    button {
-      min-height: 48px;
-      min-width: 48px;
+    .meta { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    button, select, input {
+      min-height: 46px;
       border: 1px solid var(--border);
       border-radius: 12px;
       background: var(--panel);
       color: var(--text);
       font-size: 14px;
+    }
+    button {
+      min-width: 46px;
       font-weight: 600;
-      padding: 0 14px;
+      padding: 0 12px;
       cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
+      display: inline-flex; align-items: center; justify-content: center;
     }
     button:active { transform: scale(0.98); }
     button:disabled { opacity: 0.45; pointer-events: none; }
-    .mode-btn.drive {
-      background: rgba(245, 158, 11, 0.16);
-      border-color: var(--drive);
-      color: #fcd34d;
+    .mode-btn.drive { background: rgba(245, 158, 11, 0.16); border-color: var(--drive); color: #fcd34d; }
+    .setup-btn.warn { border-color: var(--drive); color: #fcd34d; }
+    .setup-panel {
+      display: none; flex-direction: column; gap: 8px;
+      padding: 10px; border-radius: 12px;
+      background: var(--panel); border: 1px solid var(--border);
     }
+    .setup-panel.open { display: flex; }
+    .setup-row { display: flex; gap: 6px; }
+    .setup-row input, .setup-row select { flex: 1; min-width: 0; padding: 0 10px; font-size: 15px; }
     .confirm-card {
-      display: none;
-      flex-direction: column;
-      gap: 8px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: rgba(245, 158, 11, 0.14);
-      border: 1px solid var(--drive);
+      display: none; flex-direction: column; gap: 8px;
+      padding: 10px 12px; border-radius: 12px;
+      background: rgba(245, 158, 11, 0.14); border: 1px solid var(--drive);
     }
     .confirm-card.active { display: flex; }
     .confirm-text { font-size: 13px; line-height: 1.35; }
@@ -117,49 +82,24 @@
     .confirm-row button { flex: 1; }
     .btn-approve { background: var(--ok); border-color: var(--ok); color: #04130d; }
     .btn-deny, .btn-stop { background: var(--danger); border-color: var(--danger); color: #fff; }
+    .btn-send { background: var(--accent); border-color: var(--accent); color: #fff; }
     .log-wrap {
-      flex: 1;
-      min-height: 0;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 10px;
-      overflow-y: auto;
+      flex: 1; min-height: 0;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 10px; overflow-y: auto;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 12.5px;
-      line-height: 1.45;
-      white-space: pre-wrap;
-      word-break: break-word;
+      font-size: 12.5px; line-height: 1.45;
+      white-space: pre-wrap; word-break: break-word;
     }
     .line { margin-bottom: 3px; }
     .line.dry { color: #93c5fd; }
     .line.drive { color: #fcd34d; }
     .line.safety { color: #f87171; font-weight: 600; }
     .line.done { color: #6ee7b7; font-weight: 600; }
-    .dock {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    .prompt-input {
-      flex: 1;
-      min-width: 0;
-      min-height: 48px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--panel);
-      color: var(--text);
-      padding: 0 12px;
-      font-size: 16px;
-      outline: none;
-    }
+    .dock { display: flex; gap: 6px; align-items: center; }
+    .prompt-input { flex: 1; min-width: 0; padding: 0 12px; font-size: 16px; outline: none; }
     .prompt-input:focus { border-color: var(--accent); }
-    .btn-send { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .btn-mic.listening {
-      background: rgba(239, 68, 68, 0.22);
-      border-color: var(--danger);
-      color: #fca5a5;
-    }
+    .btn-mic.listening { background: rgba(239, 68, 68, 0.22); border-color: var(--danger); color: #fca5a5; }
   </style>
 </head>
 <body>
@@ -174,10 +114,32 @@
         <div id="metaLabel" class="meta">connecting...</div>
       </div>
       <div class="header-actions">
-        <button id="modeBtn" class="mode-btn" type="button" aria-label="Toggle Dry-run or Drive">Dry-run</button>
-        <button id="clearBtn" type="button" aria-label="Clear log">Clear</button>
+        <button id="modeBtn" class="mode-btn" type="button">Dry-run</button>
+        <button id="setupBtn" class="setup-btn" type="button">Setup</button>
+        <button id="clearBtn" type="button">Clear</button>
       </div>
     </header>
+
+    <section id="setupPanel" class="setup-panel">
+      <div class="setup-row">
+        <select id="vendorSel" style="max-width:130px;">
+          <option value="gemini">Gemini</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="deepseek">DeepSeek</option>
+        </select>
+        <input id="apiKeyInput" type="password" placeholder="Paste API Key..." autocomplete="off" />
+      </div>
+      <div class="setup-row">
+        <input id="adbPairInput" type="text" placeholder="ADB Pair IP:Port (opt)" />
+        <input id="adbCodeInput" type="text" placeholder="6-digit code" style="max-width:115px;" />
+      </div>
+      <div class="setup-row">
+        <input id="adbConnInput" type="text" placeholder="ADB Connect 127.0.0.1:Port (opt)" />
+        <button id="saveSetupBtn" class="btn-send" type="button">Save</button>
+      </div>
+    </section>
 
     <section id="confirmCard" class="confirm-card" role="alert">
       <div id="confirmText" class="confirm-text"></div>
@@ -190,8 +152,8 @@
     <section id="logBox" class="log-wrap" aria-live="polite"></section>
 
     <form id="promptForm" class="dock">
-      <button id="micBtn" class="btn-mic" type="button" aria-label="Voice input">Mic</button>
-      <input id="promptInput" class="prompt-input" type="text" autocomplete="off" placeholder="Speak or type task..." />
+      <button id="micBtn" class="btn-mic" type="button">Mic</button>
+      <input id="promptInput" class="prompt-input" type="text" autocomplete="off" placeholder="Komut yaz veya konuş..." />
       <button id="sendBtn" class="btn-send" type="submit">Run</button>
       <button id="stopBtn" class="btn-stop" type="button" disabled>Stop</button>
     </form>
@@ -202,6 +164,8 @@
     const statusLabel = document.getElementById('statusLabel');
     const metaLabel = document.getElementById('metaLabel');
     const modeBtn = document.getElementById('modeBtn');
+    const setupBtn = document.getElementById('setupBtn');
+    const setupPanel = document.getElementById('setupPanel');
     const clearBtn = document.getElementById('clearBtn');
     const logBox = document.getElementById('logBox');
     const promptForm = document.getElementById('promptForm');
@@ -212,9 +176,7 @@
     const confirmCard = document.getElementById('confirmCard');
     const confirmText = document.getElementById('confirmText');
 
-    let seq = 0;
-    let currentMode = 'dry-run';
-    let isRunning = false;
+    let seq = 0, currentMode = 'dry-run', isRunning = false, autoOpenedSetup = false;
 
     function appendLog(text) {
       const div = document.createElement('div');
@@ -241,18 +203,22 @@
     async function poll() {
       try {
         const st = await api('/api/state?since=' + seq);
-        if (st.next_seq < seq) {
-          logBox.innerHTML = '';
-          seq = 0;
-        }
+        if (st.next_seq < seq) { logBox.innerHTML = ''; seq = 0; }
         (st.logs || []).forEach(appendLog);
         seq = st.next_seq ?? seq;
         isRunning = !!st.running;
         currentMode = st.mode || 'dry-run';
         dot.classList.toggle('running', isRunning);
         statusLabel.textContent = st.status || (isRunning ? 'running' : 'idle');
-        metaLabel.textContent = `${st.runner} | ${st.provider}`;
-        modeBtn.textContent = currentMode === 'drive' ? 'Drive (LIVE)' : 'Dry-run';
+        const adbTag = st.adb_ok ? `${st.runner}:ok` : `${st.runner}:disconnected`;
+        const keyTag = st.has_key ? 'key:ok' : 'NO-KEY';
+        metaLabel.textContent = `${adbTag} | ${keyTag} | ${st.provider}`;
+        setupBtn.classList.toggle('warn', !st.has_key || !st.adb_ok);
+        if (!st.has_key && !autoOpenedSetup) {
+          setupPanel.classList.add('open');
+          autoOpenedSetup = true;
+        }
+        modeBtn.textContent = currentMode === 'drive' ? 'Drive' : 'Dry-run';
         modeBtn.classList.toggle('drive', currentMode === 'drive');
         modeBtn.disabled = isRunning;
         sendBtn.disabled = isRunning;
@@ -269,16 +235,30 @@
       }
     }
 
+    setupBtn.addEventListener('click', () => setupPanel.classList.toggle('open'));
+
+    document.getElementById('saveSetupBtn').addEventListener('click', async () => {
+      await api('/api/config', {
+        vendor: document.getElementById('vendorSel').value,
+        api_key: document.getElementById('apiKeyInput').value.trim(),
+        adb_pair: document.getElementById('adbPairInput').value.trim(),
+        pair_code: document.getElementById('adbCodeInput').value.trim(),
+        adb_connect: document.getElementById('adbConnInput').value.trim(),
+      });
+      document.getElementById('apiKeyInput').value = '';
+      document.getElementById('adbCodeInput').value = '';
+      setupPanel.classList.remove('open');
+      poll();
+    });
+
     modeBtn.addEventListener('click', async () => {
-      const next = currentMode === 'dry-run' ? 'drive' : 'dry-run';
-      await api('/api/mode', { mode: next });
+      await api('/api/mode', { mode: currentMode === 'dry-run' ? 'drive' : 'dry-run' });
       poll();
     });
 
     clearBtn.addEventListener('click', async () => {
       await api('/api/clear', {});
-      logBox.innerHTML = '';
-      seq = 0;
+      logBox.innerHTML = ''; seq = 0;
     });
 
     promptForm.addEventListener('submit', async (e) => {
@@ -290,31 +270,26 @@
       poll();
     });
 
-    stopBtn.addEventListener('click', async () => {
-      await api('/api/stop', {});
-      poll();
-    });
-
+    stopBtn.addEventListener('click', () => api('/api/stop', {}).then(poll));
     document.getElementById('approveBtn').addEventListener('click', () => api('/api/confirm', { approve: true }).then(poll));
     document.getElementById('denyBtn').addEventListener('click', () => api('/api/confirm', { approve: false }).then(poll));
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SR) {
       const rec = new SR();
-      rec.continuous = false;
-      rec.interimResults = true;
+      rec.continuous = false; rec.interimResults = true;
       let active = false;
-      rec.onstart = () => { active = true; micBtn.classList.add('listening'); micBtn.textContent = 'Stop Mic'; };
+      rec.onstart = () => { active = true; micBtn.classList.add('listening'); micBtn.textContent = 'Dinliyor'; };
       rec.onend = () => { active = false; micBtn.classList.remove('listening'); micBtn.textContent = 'Mic'; };
-      rec.onerror = (ev) => { appendLog('[mic] ' + ev.error); };
+      rec.onerror = (ev) => appendLog('[mic] ' + ev.error);
       rec.onresult = (ev) => {
         let txt = '';
         for (let i = ev.resultIndex; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
         promptInput.value = txt.trim();
       };
-      micBtn.addEventListener('click', () => { active ? rec.stop() : rec.start(); });
+      micBtn.addEventListener('click', () => active ? rec.stop() : rec.start());
     } else {
-      micBtn.addEventListener('click', () => appendLog('[mic] Web Speech API unavailable in this browser; use keyboard dictation.'));
+      micBtn.addEventListener('click', () => appendLog('[mic] Tarayıcı ses API desteklemiyor; klavye mikrofonunu kullanın.'));
     }
 
     poll();

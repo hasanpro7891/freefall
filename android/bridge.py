@@ -60,12 +60,13 @@ try:
 except Exception:
     _HAS_HTTPX = False
 
+import importlib.util  # noqa: E402
+
 from freefall import __version__  # noqa: E402
 from freefall.act.events import HeldState, OSEvent  # noqa: E402
 from freefall.act.executor import ExecResult  # noqa: E402
 from freefall.act.mapping import Mapping  # noqa: E402
 from freefall.brain import Brain, BrainConfig  # noqa: E402
-from freefall.capture.ring import FrameRing  # noqa: E402
 from freefall.clock import SessionClock  # noqa: E402
 from freefall.commands import ELEMENT_VERBS, Command, describe_command  # noqa: E402
 from freefall.config import Config, load_config, split_spec  # noqa: E402
@@ -76,6 +77,23 @@ from freefall.tasks import TaskStore  # noqa: E402
 from freefall.telemetry import Telemetry  # noqa: E402
 from freefall.typed_text import scrub as scrub_typed  # noqa: E402
 from freefall.types import DisplayGeometry, Frame, Message, ToolSpec  # noqa: E402
+
+if _PILImage is not None:
+    from freefall.capture.ring import FrameRing
+else:
+    import types as _types
+
+    _cap_pkg = _types.ModuleType("freefall.capture")
+    _cap_pkg.__path__ = [str(SRC / "freefall" / "capture")]
+    sys.modules.setdefault("freefall.capture", _cap_pkg)
+    _ring_spec = importlib.util.spec_from_file_location(
+        "freefall.capture.ring", SRC / "freefall" / "capture" / "ring.py"
+    )
+    assert _ring_spec and _ring_spec.loader
+    _ring_mod = importlib.util.module_from_spec(_ring_spec)
+    sys.modules["freefall.capture.ring"] = _ring_mod
+    _ring_spec.loader.exec_module(_ring_mod)
+    FrameRing = _ring_mod.FrameRing
 
 ANDROID_KEYS: dict[str, int] = {
     "return": 66,

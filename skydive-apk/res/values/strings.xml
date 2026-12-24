@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SkyDive AI</string>
+    <string name="acc_service_label">SkyDive Ekran Kontrolü</string>
+    <string name="acc_service_desc">SkyDive sesli asistanının isteğinizle ekrana dokunmasını, kaydırmasını ve yazı yazmasını sağlar.</string>
+</resources>

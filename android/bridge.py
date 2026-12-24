@@ -272,9 +272,29 @@ def _save_env_var(key: str, value: str) -> None:
         pass
 
 
+def _ssl_context() -> ssl.SSLContext:
+    prefix = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
+    for ca in (
+        os.environ.get("SSL_CERT_FILE"),
+        f"{prefix}/etc/tls/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+    ):
+        if ca and os.path.isfile(ca):
+            try:
+                return ssl.create_default_context(cafile=ca)
+            except Exception:
+                pass
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
 def _discover_gemini_model(api_key: str, base_url: str, exclude: set[str]) -> str | None:
     """Query /v1beta/models on HTTP 404 to find a live vision+text model on the user's key."""
-    ctx = ssl.create_default_context()
+    ctx = _ssl_context()
     url = f"{base_url.rstrip('/')}/models"
     req = urllib.request.Request(url, headers={"x-goog-api-key": api_key}, method="GET")
     try:
@@ -324,7 +344,7 @@ class StdlibProvider:
         self.timing = StreamTiming()
 
     def _post_json(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
-        ctx = ssl.create_default_context()
+        ctx = _ssl_context()
         req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=50, context=ctx) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -1448,10 +1468,14 @@ async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, write
 
 
 async def serve(host: str, port: int, svc: BridgeService) -> None:
-    server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), host, port, reuse_address=True)
+    bind_host: Any = None if host in ("0.0.0.0", "") else host
+    try:
+        server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), bind_host, port, reuse_address=True)
+    except OSError:
+        server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), "0.0.0.0", port, reuse_address=True)
     print("\n==============================================", flush=True)
     print(f" SUNUCU HAZIR: http://127.0.0.1:{port}", flush=True)
-    print(" Telefon tarayicisindan bu adresi acin!", flush=True)
+    print(f" Alternatif  : http://localhost:{port}", flush=True)
     print("==============================================\n", flush=True)
     pil_tag = "pillow" if _PILImage is not None else "stdlib-png"
     http_tag = "httpx" if _HAS_HTTPX else "stdlib-https"

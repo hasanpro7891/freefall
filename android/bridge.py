@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Minimal Android (Termux + Wireless ADB / Shizuku rish) bridge for Freefall."""
+"""Zero-fragility Android (Termux + Wireless ADB / Shizuku rish) bridge for Freefall.
+
+Runs with 0 mandatory third-party pip packages (pure Python 3.11+ stdlib fallback
+for HTTP, .env, PNG screencap frames, and LLM API calls), and automatically uses
+`Pillow` + `httpx` (`Capturer` + `freefall.providers`) whenever available.
+"""
 
 from __future__ import annotations
 
@@ -10,10 +15,17 @@ import json
 import os
 import shlex
 import shutil
+import ssl
+import struct
 import subprocess
 import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator, Sequence
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,39 +34,48 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 ENV_FILE = ROOT / ".env"
+
+
+def _load_env_file() -> None:
+    if not ENV_FILE.is_file():
+        return
+    for line in ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if s and not s.startswith("#") and "=" in s:
+            k, _, v = s.partition("=")
+            os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
+
+
+_load_env_file()
+
 try:
-    from dotenv import load_dotenv
+    from PIL import Image as _PILImage
+except Exception:
+    _PILImage = None
 
-    load_dotenv(ENV_FILE)
-except ImportError:
-    if ENV_FILE.is_file():
-        for _line in ENV_FILE.read_text(encoding="utf-8", errors="ignore").splitlines():
-            _s = _line.strip()
-            if _s and not _s.startswith("#") and "=" in _s:
-                _k, _, _v = _s.partition("=")
-                os.environ.setdefault(_k.strip(), _v.strip().strip("\"'"))
+try:
+    import httpx as _httpx  # noqa: F401
 
-from PIL import Image  # noqa: E402
+    _HAS_HTTPX = True
+except Exception:
+    _HAS_HTTPX = False
 
 from freefall import __version__  # noqa: E402
 from freefall.act.events import HeldState, OSEvent  # noqa: E402
 from freefall.act.executor import ExecResult  # noqa: E402
 from freefall.act.mapping import Mapping  # noqa: E402
 from freefall.brain import Brain, BrainConfig  # noqa: E402
-from freefall.capture.capturer import Capturer  # noqa: E402
-from freefall.capture.gate import ChangeGate, downscale  # noqa: E402
 from freefall.capture.ring import FrameRing  # noqa: E402
 from freefall.clock import SessionClock  # noqa: E402
 from freefall.commands import ELEMENT_VERBS, Command, describe_command  # noqa: E402
 from freefall.config import Config, load_config, split_spec  # noqa: E402
-from freefall.decide import get_decider  # noqa: E402
-from freefall.providers import get_provider  # noqa: E402
-from freefall.providers._http import aclose_all  # noqa: E402
+from freefall.decide.local import LocalDecider  # noqa: E402
+from freefall.providers.base import ProviderError, StreamTiming  # noqa: E402
 from freefall.safety import KillSwitch, SafetyGate, Verdict  # noqa: E402
 from freefall.tasks import TaskStore  # noqa: E402
 from freefall.telemetry import Telemetry  # noqa: E402
 from freefall.typed_text import scrub as scrub_typed  # noqa: E402
-from freefall.types import DisplayGeometry, Frame  # noqa: E402
+from freefall.types import DisplayGeometry, Frame, Message, ToolSpec  # noqa: E402
 
 ANDROID_KEYS: dict[str, int] = {
     "return": 66,
@@ -83,18 +104,50 @@ ANDROID_KEYS: dict[str, int] = {
 }
 
 FALLBACK_PROVIDERS = (
-    ("gemini", "GEMINI_API_KEY", "gemini:gemini-2.5-flash"),
+    ("gemini", "GEMINI_API_KEY", "gemini:gemini-3.1-flash-lite"),
     ("openrouter", "OPENROUTER_API_KEY", "openrouter:anthropic/claude-haiku-5.5"),
-    ("anthropic", "ANTHROPIC_API_KEY", "anthropic:claude-haiku-5-5"),
     ("openai", "OPENAI_API_KEY", "openai:gpt-6-luna"),
-    ("deepseek", "DEEPSEEK_API_KEY", "deepseek:deepseek-chat"),
+    ("anthropic", "ANTHROPIC_API_KEY", "anthropic:claude-haiku-5-5"),
+    ("deepseek", "DEEPSEEK_API_KEY", "deepseek:deepseek-flash"),
 )
 
 VENDOR_KEY_ENV = {v: env for v, env, _ in FALLBACK_PROVIDERS}
 VENDOR_DEFAULT_SPEC = {v: spec for v, _, spec in FALLBACK_PROVIDERS}
+VENDOR_DEFAULT_SPEC["fake"] = "fake:demo"
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 UI_PATH = Path(__file__).resolve().with_name("index.html")
+
+
+class PngFrame(Frame):
+    """Frame carrying raw PNG bytes so Pillow is optional."""
+
+    @property
+    def mime(self) -> str:
+        return "image/png"
+
+    def data_url(self) -> str:
+        return f"data:image/png;base64,{self.b64()}"
+
+
+def _make_placeholder_png(width: int = 360, height: int = 800) -> bytes:
+    """Create a tiny valid solid dark PNG using pure stdlib zlib + struct."""
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    row = b"\x00" + (b"\x12\x18\x26" * width)
+    idat = zlib.compress(row * height, level=1)
+    return PNG_MAGIC + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+def _png_dimensions(raw: bytes) -> tuple[int, int]:
+    if len(raw) >= 24 and raw[:8] == PNG_MAGIC and raw[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", raw[16:24])
+        if w > 0 and h > 0:
+            return int(w), int(h)
+    return 1080, 2400
 
 
 def _save_env_var(key: str, value: str) -> None:
@@ -115,6 +168,131 @@ def _save_env_var(key: str, value: str) -> None:
         ENV_FILE.chmod(0o600)
     except OSError:
         pass
+
+
+class StdlibProvider:
+    """Pure Python stdlib HTTPS provider fallback when `httpx` is not installed."""
+
+    supports_images = True
+    supports_audio_in = False
+
+    def __init__(self, spec: str, cfg: Config):
+        vendor, model = split_spec(spec)
+        vendor = {"google": "gemini", "claude": "anthropic"}.get(vendor, vendor)
+        self.vendor = vendor
+        self.model = model
+        self.name = f"{vendor}:{model}"
+        self.cfg = cfg
+        self.coordinate_space = "norm1000" if vendor == "gemini" else "pixels"
+        self.timing = StreamTiming()
+
+    def _call_sync(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> str:
+        key = self.cfg.api_key(self.vendor)
+        if not key:
+            raise ProviderError(f"{self.vendor} API anahtarı eksik (Setup'tan girin)")
+        base = self.cfg.base_url(self.vendor).rstrip("/")
+        ctx = ssl.create_default_context()
+
+        if self.vendor == "gemini":
+            mname = self.model.removeprefix("models/")
+            url = f"{base}/models/{mname}:generateContent"
+            sys_txt = "\n\n".join(m.content for m in messages if m.role == "system")
+            contents: list[dict] = []
+            for m in messages:
+                if m.role == "system":
+                    continue
+                role = "model" if m.role == "assistant" else "user"
+                contents.append({"role": role, "parts": [{"text": m.content}]})
+            if images:
+                if not contents or contents[-1]["role"] != "user":
+                    contents.append({"role": "user", "parts": []})
+                parts = [{"inline_data": {"mime_type": f.mime, "data": f.b64()}} for f in images]
+                contents[-1]["parts"] = parts + contents[-1]["parts"]
+            body: dict[str, Any] = {
+                "contents": contents,
+                "generationConfig": {"maxOutputTokens": max(max_tokens, 1024), "temperature": 0.2},
+            }
+            if sys_txt:
+                body["systemInstruction"] = {"parts": [{"text": sys_txt}]}
+            headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+            req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            out_parts: list[str] = []
+            for cand in data.get("candidates", []):
+                for part in cand.get("content", {}).get("parts", []):
+                    if part.get("text") and not part.get("thought"):
+                        out_parts.append(part["text"])
+            return "".join(out_parts)
+
+        if self.vendor == "anthropic":
+            url = f"{base}/messages"
+            sys_txt = "\n\n".join(m.content for m in messages if m.role == "system")
+            anth_msgs: list[dict] = []
+            for m in messages:
+                if m.role == "system":
+                    continue
+                anth_msgs.append({"role": m.role, "content": [{"type": "text", "text": m.content}]})
+            if images and anth_msgs and anth_msgs[-1]["role"] == "user":
+                img_blocks = [
+                    {"type": "image", "source": {"type": "base64", "media_type": f.mime, "data": f.b64()}}
+                    for f in images
+                ]
+                anth_msgs[-1]["content"] = img_blocks + anth_msgs[-1]["content"]
+            body = {"model": self.model, "max_tokens": max_tokens, "messages": anth_msgs}
+            if sys_txt:
+                body["system"] = sys_txt
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
+            req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+
+        # OpenAI / OpenRouter / DeepSeek chat completions compatible
+        url = f"{base}/chat/completions"
+        oai_msgs: list[dict] = [{"role": m.role, "content": m.content} for m in messages]
+        if images and oai_msgs:
+            last_txt = oai_msgs[-1]["content"]
+            content_list: list[dict] = [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in images]
+            content_list.append({"type": "text", "text": str(last_txt)})
+            oai_msgs[-1] = {"role": "user", "content": content_list}
+        body = {"model": self.model, "messages": oai_msgs, "max_tokens": max_tokens, "temperature": 0.2}
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        choices = data.get("choices") or []
+        return str((choices[0].get("message") or {}).get("content") or "") if choices else ""
+
+    async def stream(
+        self,
+        messages: list[Message],
+        *,
+        images: Sequence[Frame] = (),
+        tools: Sequence[ToolSpec] = (),
+        max_tokens: int = 800,
+    ) -> AsyncIterator[str]:
+        self.timing = StreamTiming()
+        try:
+            text = await asyncio.to_thread(self._call_sync, messages, images, max_tokens)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+            raise ProviderError(f"HTTP {exc.code} from {self.vendor}: {detail}", status=exc.code) from None
+        except Exception as exc:
+            raise ProviderError(f"{self.vendor} request failed: {exc}") from None
+        if text:
+            self.timing.mark_token()
+            yield text
+        self.timing.mark_done()
+
+
+def _build_provider(spec: str, cfg: Config):
+    vendor, _ = split_spec(spec)
+    if vendor == "fake" or _HAS_HTTPX:
+        from freefall.providers import get_provider
+
+        return get_provider(spec, cfg)
+    return StdlibProvider(spec, cfg)
 
 
 class AndroidShell:
@@ -167,44 +345,116 @@ class AndroidShell:
         proc = subprocess.run(argv, capture_output=True, timeout=self.timeout_s, text=True)
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-            raise RuntimeError(f"{self.runner} failed: {err}")
+            raise RuntimeError(f"{self.runner} hatası: {err}")
         return proc.stdout
 
-    def screencap(self) -> bytes:
-        argv = (
-            ["rish", "-c", "screencap -p"]
-            if self.runner == "rish"
-            else [*self._adb_base(), "exec-out", "screencap", "-p"]
-        )
-        proc = subprocess.run(argv, capture_output=True, timeout=self.timeout_s)
-        raw = proc.stdout
-        if proc.returncode != 0 or not raw:
-            err = proc.stderr.decode("utf-8", "replace").strip() or f"exit {proc.returncode}"
-            raise RuntimeError(
-                f"{self.runner} screencap failed ({err}). Connect Wireless ADB or Shizuku first."
+    def screencap(self, allow_placeholder: bool = False) -> tuple[bytes, bool]:
+        """Return (png_bytes, is_placeholder)."""
+        has_tool = shutil.which("rish" if self.runner == "rish" else "adb") is not None
+        if has_tool:
+            argv = (
+                ["rish", "-c", "screencap -p"]
+                if self.runner == "rish"
+                else [*self._adb_base(), "exec-out", "screencap", "-p"]
             )
-        if not raw.startswith(PNG_MAGIC) and raw.startswith(b"\x89PNG\r\r\n\x1a\r\n"):
-            raw = raw.replace(b"\r\n", b"\n")
-        idx = raw.find(PNG_MAGIC)
-        if idx > 0:
-            raw = raw[idx:]
-        return raw
+            try:
+                proc = subprocess.run(argv, capture_output=True, timeout=self.timeout_s)
+                raw = proc.stdout
+                if proc.returncode == 0 and raw:
+                    if not raw.startswith(PNG_MAGIC) and raw.startswith(b"\x89PNG\r\r\n\x1a\r\n"):
+                        raw = raw.replace(b"\r\n", b"\n")
+                    idx = raw.find(PNG_MAGIC)
+                    if idx >= 0:
+                        return raw[idx:], False
+                err = proc.stderr.decode("utf-8", "replace").strip() or f"exit {proc.returncode}"
+            except Exception as exc:
+                err = str(exc)
+        else:
+            err = f"'{self.runner}' kurulu değil (Termux: pkg install android-tools)"
+
+        if allow_placeholder:
+            return _make_placeholder_png(360, 800), True
+        raise RuntimeError(
+            f"Ekran görüntüsü alınamadı ({err}). Ayarlar > Geliştirici Seçenekleri > Kablosuz Hata Ayıklama'yı açıp sağ üstteki Setup'tan eşleştirin."
+        )
 
 
-class AndroidCaptureBackend:
-    name = "android-screencap"
+class SimplePngCapturer:
+    """Background frame poller that works with or without Pillow installed."""
 
-    def __init__(self, shell: AndroidShell):
+    def __init__(
+        self,
+        shell: AndroidShell,
+        display: DisplayGeometry,
+        clock: SessionClock,
+        ring: FrameRing,
+        max_edge: int,
+        jpeg_quality: int,
+        allow_placeholder: bool,
+        on_lost,
+    ):
         self.shell = shell
+        self.display = display
+        self.clock = clock
+        self.ring = ring
+        self.max_edge = max_edge
+        self.jpeg_quality = jpeg_quality
+        self.allow_placeholder = allow_placeholder
+        self.on_lost = on_lost
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._seq = 0
+        self.used_placeholder = False
 
-    def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
-        raw = self.shell.screencap()
-        with Image.open(io.BytesIO(raw)) as im:
-            img = im.convert("RGB")
-        display.width_pt = float(img.width)
-        display.height_pt = float(img.height)
-        display.scale = 1.0
-        return downscale(img, max_edge)
+    def capture_once(self) -> Frame:
+        t = self.clock.now()
+        raw, is_ph = self.shell.screencap(allow_placeholder=self.allow_placeholder)
+        self.used_placeholder = is_ph
+        if _PILImage is not None:
+            from freefall.capture.gate import downscale, encode_jpeg
+
+            with _PILImage.open(io.BytesIO(raw)) as im:
+                img = im.convert("RGB")
+            self.display.width_pt = float(img.width)
+            self.display.height_pt = float(img.height)
+            self.display.scale = 1.0
+            scaled = downscale(img, self.max_edge)
+            jpg = encode_jpeg(scaled, self.jpeg_quality)
+            self._seq += 1
+            frame: Frame = Frame(
+                jpeg=jpg, width=scaled.width, height=scaled.height, t=t, seq=self._seq, display=self.display
+            )
+        else:
+            w, h = _png_dimensions(raw)
+            self.display.width_pt = float(w)
+            self.display.height_pt = float(h)
+            self.display.scale = 1.0
+            self._seq += 1
+            frame = PngFrame(jpeg=raw, width=w, height=h, t=t, seq=self._seq, display=self.display)
+        self.ring.push(frame)
+        return frame
+
+    def start(self) -> None:
+        def loop() -> None:
+            failures = 0
+            while not self._stop.is_set():
+                try:
+                    self.capture_once()
+                    failures = 0
+                except Exception:
+                    failures += 1
+                    if failures >= 4 and self.on_lost:
+                        self.on_lost()
+                        return
+                self._stop.wait(0.7)
+
+        self._thread = threading.Thread(target=loop, name="android-capturer", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2.0)
 
 
 class AndroidCommandSink:
@@ -241,7 +491,7 @@ class AndroidCommandSink:
         return pt
 
     def _plan_shell(self, cmd: Command, frame: Frame | None) -> list[str]:
-        v, a = cmd.args and cmd.verb or cmd.verb, cmd.args
+        v, a = cmd.verb, cmd.args
         if v == "move":
             prev_pt = self.pointer
             x, y = self._map_xy(frame, a["x"], a["y"])
@@ -267,7 +517,7 @@ class AndroidCommandSink:
         if v == "type":
             text = str(a.get("text", ""))
             if not text.isascii():
-                raise ValueError("Android `input text` supports ASCII only; tap on-screen keys for non-ASCII")
+                raise ValueError("Android `input text` yalnız ASCII destekler; Türkçe karakterler için ekran klavyesine dokunun")
             cmds: list[str] = []
             parts = text.split("\n")
             for idx, seg in enumerate(parts):
@@ -327,7 +577,7 @@ class AndroidCommandSink:
             res.error = "element commands unavailable on Android; use pixel coordinates"
             return res
         if cmd.verb in ("open", "copy") and self.live:
-            res.error = f"{cmd.verb} is unavailable on Android; use touch/key gestures"
+            res.error = f"{cmd.verb} is unavailable on Android; tap the app icon or press home"
             return res
         if cmd.verb == "wait":
             await asyncio.sleep(float(cmd.args.get("ms", 0)) / 1000.0)
@@ -371,7 +621,7 @@ def _resolve_config(provider_override: str | None = None) -> Config:
     env_provider = provider_override or os.environ.get("FREEFALL_PROVIDER")
     cfg = load_config(None, {"provider": env_provider} if env_provider else {})
     vendor, _ = split_spec(cfg.provider)
-    if not env_provider and cfg.api_key(vendor) is None:
+    if not env_provider and vendor != "fake" and cfg.api_key(vendor) is None:
         for cand_vendor, _, cand_spec in FALLBACK_PROVIDERS:
             if cfg.api_key(cand_vendor):
                 cfg.provider = cand_spec
@@ -384,16 +634,6 @@ def _has_provider_key(cfg: Config) -> bool:
     if vendor in {"local", "fake", "ollama", "lmstudio", "vllm", "openai-compatible"}:
         return True
     mapped = {"google": "gemini", "claude": "anthropic", "gemini-computer-use": "gemini"}.get(vendor, vendor)
-    return cfg.api_key(mapped) is not None
-
-
-def _decider_has_key(cfg: Config, spec: str) -> bool:
-    vendor, rest = split_spec(spec)
-    if vendor in {"local", "heuristic", "none", "fake", "ollama", "lmstudio", "vllm", "openai-compatible"}:
-        return True
-    if vendor == "structured":
-        return _decider_has_key(cfg, rest)
-    mapped = {"openai-decisions": "openai", "decisions": "openai", "gemini-decision": "gemini"}.get(vendor, vendor)
     return cfg.api_key(mapped) is not None
 
 
@@ -444,12 +684,12 @@ class BridgeService:
         desc = scrub_typed(describe_command(cmd))
         self._confirm_future = fut
         self._confirm_info = {"command": desc, "reason": verdict.reason}
-        self.log(f"[safety] Confirm needed: {desc} ({verdict.reason})")
+        self.log(f"[safety] Onay gerekiyor: {desc} ({verdict.reason})")
         try:
             async with asyncio.timeout(60.0):
                 return await fut
         except Exception:
-            self.log("[safety] Confirmation timed out -> denied")
+            self.log("[safety] Onay zaman aşımı -> reddedildi")
             return False
         finally:
             self._confirm_future = None
@@ -464,13 +704,13 @@ class BridgeService:
     def stop(self) -> None:
         if self.killswitch and not self.killswitch.stopped:
             self.killswitch.trigger("user pressed stop")
-            self.log("[stop] Kill switch triggered")
+            self.log("[stop] Durduruldu")
         if self._confirm_future and not self._confirm_future.done():
             self._confirm_future.set_result(False)
 
     def start_run(self, prompt: str, mode: str | None = None) -> None:
         if self.running:
-            raise RuntimeError("A task is already running; stop it first.")
+            raise RuntimeError("Zaten çalışan bir görev var; önce Stop'a basın.")
         if mode in ("dry-run", "drive"):
             self.mode = mode
         self.running = True
@@ -486,20 +726,21 @@ class BridgeService:
         self.killswitch = killswitch
         tele: Telemetry | None = None
         tasks: TaskStore | None = None
-        capturer: Capturer | None = None
+        capturer: SimplePngCapturer | None = None
         sink: AndroidCommandSink | None = None
         try:
             self.shell.refresh()
             if not _has_provider_key(cfg):
-                raise RuntimeError("Missing API key! Tap 'Setup' at top-right to paste your API key.")
-            provider = get_provider(cfg.provider, cfg)
-            decider_spec = cfg.decider if _decider_has_key(cfg, cfg.decider) else "local"
-            decider = get_decider(decider_spec, cfg)
+                if not live:
+                    self.log("[bilgi] API Key girilmediği için Dry-run Demo modeli (fake:demo) ile test ediliyor...")
+                    cfg.provider = "fake:demo"
+                else:
+                    raise RuntimeError("Drive modu için sağ üstteki Setup'tan API Key girip Kaydet'e basın.")
+
+            provider = _build_provider(cfg.provider, cfg)
+            decider = LocalDecider()
             tele = Telemetry(cfg.runs_dir, clock)
             display = DisplayGeometry(0, 0.0, 0.0, 1080.0, 2400.0, 1.0, True)
-            backend = AndroidCaptureBackend(self.shell)
-            await asyncio.to_thread(backend.grab, display, cfg.max_edge)
-
             ring = FrameRing(cfg.ring_size)
             loop = asyncio.get_running_loop()
             sink = AndroidCommandSink(self.shell, clock, killswitch, display, live=live, log_fn=self.log)
@@ -508,17 +749,19 @@ class BridgeService:
                 killswitch.trigger("android screencap lost")
                 loop.call_soon_threadsafe(sink.release_all)
 
-            capturer = Capturer(
-                backend,
+            capturer = SimplePngCapturer(
+                self.shell,
                 display,
                 clock,
                 ring,
-                fps=min(cfg.fps, 2.0),
                 max_edge=cfg.max_edge,
                 jpeg_quality=cfg.jpeg_quality,
-                gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
-                on_capture_lost=on_lost,
+                allow_placeholder=not live,
+                on_lost=on_lost,
             )
+            await asyncio.to_thread(capturer.capture_once)
+            if capturer.used_placeholder:
+                self.log("[uyarı] Kablosuz ADB henüz bağlı değil -> Dry-run test ekranı kullanılıyor.")
             capturer.start()
 
             gate = SafetyGate(
@@ -567,17 +810,17 @@ class BridgeService:
             brain.note_task_id = req.id
             self.status = "running"
             self.log(
-                f"=== Run ({self.mode.upper()}) via {self.shell.runner} "
-                f"[{int(display.width_pt)}x{int(display.height_pt)}] model={provider.name} ==="
+                f"=== Başladı ({self.mode.upper()}) | {self.shell.runner} "
+                f"[{int(display.width_pt)}x{int(display.height_pt)}] | model={provider.name} ==="
             )
-            self.log(f"Task: {prompt}")
+            self.log(f"Görev: {prompt}")
             result = await brain.run(prompt)
             if result.status == "done" and (rec := tasks.get(req.id)) and rec.status != "done":
                 tasks.done(req.id)
             self.status = result.status
             summary = f": {result.summary}" if result.summary else ""
             err = f" [{result.error}]" if result.error else ""
-            self.log(f"=== Result: {result.status} ({result.turns} turns, {result.commands} cmds){summary}{err} ===")
+            self.log(f"=== Sonuç: {result.status} ({result.turns} tur, {result.commands} komut){summary}{err} ===")
         except Exception as exc:
             self.status = "error"
             self.log(f"[error] {exc}")
@@ -590,7 +833,10 @@ class BridgeService:
                 tasks.close()
             if tele:
                 tele.close()
-            await aclose_all()
+            if _HAS_HTTPX:
+                from freefall.providers._http import aclose_all
+
+                await aclose_all()
             self.running = False
             self._confirm_info = None
             if self.status in ("starting", "running"):
@@ -672,28 +918,44 @@ async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, write
                 _save_env_var(VENDOR_KEY_ENV[vendor], api_key)
                 if not provider_spec:
                     provider_spec = VENDOR_DEFAULT_SPEC[vendor]
-                svc.log(f"[setup] Saved {VENDOR_KEY_ENV[vendor]} to .env")
+                svc.log(f"[setup] {VENDOR_KEY_ENV[vendor]} kaydedildi.")
+            elif vendor == "fake" and not provider_spec:
+                provider_spec = "fake:demo"
             if provider_spec:
                 _save_env_var("FREEFALL_PROVIDER", provider_spec)
                 svc.provider_override = provider_spec
-                svc.log(f"[setup] Provider set to {provider_spec}")
+                svc.log(f"[setup] Model ayarlandı: {provider_spec}")
 
             adb_pair = str(data.get("adb_pair", "")).strip()
             pair_code = str(data.get("pair_code", "")).strip()
-            if adb_pair and pair_code and shutil.which("adb"):
-                proc = await asyncio.to_thread(
-                    subprocess.run, ["adb", "pair", adb_pair, pair_code], capture_output=True, text=True, timeout=10.0
-                )
-                svc.log(f"[adb pair] {(proc.stdout or proc.stderr).strip()}")
+            if adb_pair and pair_code:
+                if shutil.which("adb"):
+                    proc = await asyncio.to_thread(
+                        subprocess.run,
+                        ["adb", "pair", adb_pair, pair_code],
+                        capture_output=True,
+                        text=True,
+                        timeout=12.0,
+                    )
+                    svc.log(f"[adb pair] {(proc.stdout or proc.stderr).strip()}")
+                else:
+                    svc.log("[error] adb bulunamadı! Termux'ta: pkg install android-tools")
 
             adb_connect = str(data.get("adb_connect", "")).strip()
-            if adb_connect and shutil.which("adb"):
-                proc = await asyncio.to_thread(
-                    subprocess.run, ["adb", "connect", adb_connect], capture_output=True, text=True, timeout=10.0
-                )
-                svc.shell.serial = adb_connect
-                svc.shell.refresh()
-                svc.log(f"[adb connect] {(proc.stdout or proc.stderr).strip()}")
+            if adb_connect:
+                if shutil.which("adb"):
+                    proc = await asyncio.to_thread(
+                        subprocess.run,
+                        ["adb", "connect", adb_connect],
+                        capture_output=True,
+                        text=True,
+                        timeout=12.0,
+                    )
+                    svc.shell.serial = adb_connect
+                    svc.shell.refresh()
+                    svc.log(f"[adb connect] {(proc.stdout or proc.stderr).strip()}")
+                else:
+                    svc.log("[error] adb bulunamadı! Termux'ta: pkg install android-tools")
 
             await _send_http(writer, 200, "application/json", json.dumps(svc.snapshot()).encode())
             return
@@ -707,7 +969,7 @@ async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, write
                 await _send_http(writer, 409, "application/json", b'{"error":"cannot switch mode while running"}')
                 return
             svc.mode = mode
-            svc.log(f"[mode] Switched to {mode.upper()}")
+            svc.log(f"[mod] {mode.upper()} seçildi")
             await _send_http(writer, 200, "application/json", json.dumps({"ok": True, "mode": svc.mode}).encode())
             return
 
@@ -755,10 +1017,15 @@ async def _handle_client(svc: BridgeService, reader: asyncio.StreamReader, write
 
 async def serve(host: str, port: int, svc: BridgeService) -> None:
     server = await asyncio.start_server(lambda r, w: _handle_client(svc, r, w), host, port, reuse_address=True)
-    print(f"\n==========================================", flush=True)
-    print(f" SERVER RUNNING: http://127.0.0.1:{port}", flush=True)
-    print(f"==========================================\n", flush=True)
-    svc.log(f"Server ready on http://127.0.0.1:{port} (runner={svc.shell.runner}, mode={svc.mode})")
+    print("\n==============================================", flush=True)
+    print(f" SUNUCU HAZIR: http://127.0.0.1:{port}", flush=True)
+    print(" Telefon tarayicisindan bu adresi acin!", flush=True)
+    print("==============================================\n", flush=True)
+    pil_tag = "evet" if _PILImage is not None else "stdlib-png"
+    http_tag = "httpx" if _HAS_HTTPX else "stdlib-urllib"
+    svc.log(
+        f"Sunucu hazır -> http://127.0.0.1:{port} (runner={svc.shell.runner}, img={pil_tag}, net={http_tag})"
+    )
     async with server:
         await server.serve_forever()
 

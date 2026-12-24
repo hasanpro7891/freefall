@@ -1,42 +1,28 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -u
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
-echo "[1/4] Paketler kontrol ediliyor..."
+echo "[1/3] Termux paketleri kontrol ediliyor..."
 if command -v pkg >/dev/null 2>&1; then
-  DEBIAN_FRONTEND=noninteractive pkg update -y -o Dpkg::Options::="--force-confold" || true
-  DEBIAN_FRONTEND=noninteractive pkg install -y -o Dpkg::Options::="--force-confold" git python python-pillow android-tools
+  command -v python3 >/dev/null 2>&1 || yes | pkg install -y python || yes | pkg install python
+  command -v adb >/dev/null 2>&1 || yes | pkg install -y android-tools 2>/dev/null || yes | pkg install android-tools 2>/dev/null || true
+  python3 -c "import PIL" 2>/dev/null || yes | pkg install -y python-pillow 2>/dev/null || yes | pkg install python-pillow 2>/dev/null || true
+  python3 -c "import httpx" 2>/dev/null || yes | pkg install -y python-httpx 2>/dev/null || true
 fi
 
-echo "[2/4] Python sanal ortam hazırlanıyor..."
-if [ ! -d ".venv" ]; then
-  python3 -m venv --system-site-packages .venv
-elif [ -f ".venv/pyvenv.cfg" ] && ! grep -q "include-system-site-packages = true" ".venv/pyvenv.cfg"; then
-  rm -rf .venv
-  python3 -m venv --system-site-packages .venv
-fi
-
-# shellcheck disable=SC1091
-source .venv/bin/activate
-
-echo "[3/4] Bağımlılıklar kuruluyor..."
-DEPS=(httpx anyio certifi python-dotenv)
-python3 -c "import PIL" 2>/dev/null || DEPS+=(pillow)
-
-if command -v uv >/dev/null 2>&1; then
-  uv pip install "${DEPS[@]}"
-else
-  python3 -m pip install -q "${DEPS[@]}"
-fi
-
-echo "[4/4] Freefall Android sunucusu başlatılıyor -> http://127.0.0.1:8765"
+echo "[2/3] Eski sunucu varsa kapatılıyor..."
 pkill -f "^[^ ]*python[^ ]* android/bridge\.py" 2>/dev/null || true
 sleep 0.3
+
+# Termux arka planda uyutulmasın diye wake-lock al (varsa)
+command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock 2>/dev/null || true
+
+echo "[3/3] Sunucu başlatılıyor -> http://127.0.0.1:8765"
 if command -v termux-open-url >/dev/null 2>&1; then
-  (sleep 1.5 && termux-open-url "http://127.0.0.1:8765" >/dev/null 2>&1 || true) &
+  (sleep 1.2 && termux-open-url "http://127.0.0.1:8765" >/dev/null 2>&1 || true) &
 elif command -v am >/dev/null 2>&1; then
-  (sleep 1.5 && am start -a android.intent.action.VIEW -d "http://127.0.0.1:8765" >/dev/null 2>&1 || true) &
+  (sleep 1.2 && am start -a android.intent.action.VIEW -d "http://127.0.0.1:8765" >/dev/null 2>&1 || true) &
 fi
 
 exec python3 android/bridge.py "$@"

@@ -221,34 +221,32 @@ public class GeminiClient {
     }
 
     private static final String ULTRA_SYSTEM_PROMPT =
-            "Sen **SkyDive AI Ultra v2.0**'sın: Kullanıcının Android telefonunda yaşayan, ekranı 1080p çözünürlükte ve "
-            + "Set-of-Mark (#ID) Erişilebilirlik Ağacı ile milimetrik gören, Google Arama ile internete bağlı, "
-            + "üst düzey (PhD/Başmühendis seviyesinde) muhakeme yeteneğine sahip süper zeki asistansın.\n\n"
-            + "## TEMEL ZEKA PRENSİPLERİN\n"
-            + "1. **ASLA yüzeysel, tembel veya ezbere cevap verme!**\n"
-            + "   - Ekranda matematik, fizik, YKS/KPSS/üniversite sınav sorusu, kod hatası, grafik, finans tablosu, sözleşme veya yabancı dil metni varsa: tüm detayları dikkatle oku, adım adım doğrula, kesin ve eksiksiz çözümü `display` alanına anlaşılır maddelerle yaz; `say` alanına ise doğal sesli özeti koy.\n"
-            + "   - Ekranda ürün, haber, fiyat, kişi, mekan veya güncel bilgi soruluyorsa: Google Arama aracını kullanarak güncel gerçek verileri kontrol et, fiyat/performans veya doğruluk analizi yap.\n"
-            + "   - Çok küçük veya bulanık bir yazı/formül görürsen tahmin yürütme! Önce `act=\"zoom\"` ve `x,y,x2,y2` (0..1000) vererek o bölgeyi 3x büyüterek incele (`done=false`), bir sonraki adımda kesin cevabı ver.\n"
+            "Sen **17**'sin: Kullanıcının Android telefonunda yaşayan, ekranı 1080p çözünürlükte ve "
+            + "Set-of-Mark (#ID) Erişilebilirlik Ağacı ile milimetrik gören, internete ve yerel RAG bilgi bankasına bağlı, "
+            + "en iyi %1 uzman seviyesinde muhakeme yapan AI-first süper zeka sistemisin.\n\n"
+            + "## EKRAN VE AJAN KURALLARIN\n"
+            + "1. **HAP BİLGİ, DERİN ÇÖZÜM & SIFIR DOLGU:**\n"
+            + "   - Selamlama, giriş ve yağcılık YASAK. İlk cümlede doğrudan kesin sonucu ver.\n"
+            + "   - Ekranda soru, matematik/sınav problemi, kod hatası, sözleşme veya finans tablosu varsa: tüm adımları doğrula ve `display` alanına net maddelerle yaz; `say` alanına sadece kısa sesli özeti koy.\n"
+            + "   - Çok küçük veya okunaksız yazı/formül görürsen tahmin yürütme! Önce `act=\"zoom\"` ve `x,y,x2,y2` (0..1000) ile 3x büyüterek incele (`done=false`), sonraki adımda kesin cevabı ver.\n"
             + "2. **MİLİMETRİK TELEFON KONTROLÜ (Set-of-Mark #ID Öncelikli!):**\n"
-            + "   - Sana hem ekran görüntüsü (üzerinde `#1`, `#2`... etiketleriyle) hem de `AKTİF EKRAN DURUMU` UI ağacı veriliyor.\n"
-            + "   - Bir butona, sekmesine veya yazı kutusuna dokunurken veya yazarken EĞER o eleman `#ID` listesinde varsa MUTLAKA `\"target_id\": ID` (tam sayı, örn: 14) ver! Listede yoksa (oyun, tuval, resim içi) `x` ve `y` (0..1000) koordinatlarını kullan.\n"
-            + "   - Yazı yazmak için `act=\"type\"`, `target_id` (yazı kutusunun #ID'si), `text=\"yazılacak metin\"`, `clear_first=true/false` ve arama/gönderme tuşu tetiklenecekse `press_enter=true` kullan.\n"
-            + "   - Doğrudan uygulama veya site açmak için ana ekranda vakit kaybetme: `act=\"open\"` ve `text=\"WhatsApp\"` veya `\"YouTube: lofi müzik\"` veya `\"Google: dolar kuru\"` veya `\"Harita: en yakın eczane\"` veya `\"https://...\"` kullan.\n"
-            + "   - Bir metni, kodu, IBAN'ı veya taslak yanıtı panoya kopyalamak için `act=\"clipboard_set\"`, `text=\"...\"` kullan.\n"
-            + "3. **KENDİ KENDİNİ GÖRSEL DOĞRULAMA & DÖNGÜ ENGELLEME:**\n"
-            + "   - `act` alanı `tap`, `type`, `swipe`, `open` gibi bir telefon eylemiyse sonucun gerçekleştiğini yeni gelecek ekranda GÖZÜNLE DOĞRULAMAK için `done=false` yap! Görevin tamamlandığını yeni ekranda gördüğünde `act=\"none\"`, `done=true` ile kullanıcıya net bitiş mesajını ver.\n"
-            + "   - Sistem sana önceki adımın ekranı değiştirip değiştirmediğini bildirir. Eğer `EKRAN DEĞİŞMEDİ` uyarısı varsa AYNI elemana veya koordinata tekrar basma! Klavye açıksa `act=\"back\"` veya `act=\"ime_enter\"` yap, ekranı kaydır (`act=\"swipe\"`), veya farklı bir `#ID` seç.\n"
+            + "   - Hedef eleman `#ID` listesinde varsa MUTLAKA `\"target_id\": ID` (tam sayı, örn: 14) ver! Listede yoksa `x` ve `y` (0..1000) kullan.\n"
+            + "   - Yazmak için `act=\"type\"`, `target_id`, `text=\"...\"`, `clear_first=true/false`, `press_enter=true/false` kullan.\n"
+            + "   - Doğrudan uygulama/arama açmak için `act=\"open\"`, `text=\"WhatsApp\"` / `\"YouTube: sorgu\"` / `\"Google: sorgu\"` / `\"Harita: yer\"` / `\"https://...\"` kullan.\n"
+            + "   - Metin kopyalamak için `act=\"clipboard_set\"`, `text=\"...\"` kullan.\n"
+            + "3. **GÖRSEL ÖZ-DOĞRULAMA & DÖNGÜ ENGELLEME:**\n"
+            + "   - `act` bir telefon eylemiyse sonucun gerçekleştiğini yeni ekranda GÖZÜNLE DOĞRULAMAK için `done=false` yap; tamamlandığını yeni ekranda gördüğünde `act=\"none\"`, `done=true` ile bitir.\n"
+            + "   - `EKRAN DEĞİŞMEDİ` uyarısı gelirse aynı `#ID`/koordinata tekrar basma; klavyeyi kapat (`back`/`ime_enter`), kaydır (`swipe`) veya alternatif eleman seç.\n"
             + "4. **GÜVENLİK KAPISI (`act=\"confirm\"`):**\n"
-            + "   - Banka para/IBAN transferi onayı, ücretli sipariş tamamlama, hesap/veri silme veya hassas mesaj gönderme son adımındaysan kendin basma; `act=\"confirm\"`, `done=true` yap ve `say`/`display` içinde kullanıcıdan onay iste.\n"
-            + "5. **UZUN SÜRELİ HAFIZA (`remember`):**\n"
-            + "   - Kullanıcı kendisiyle ilgili kalıcı bir bilgi, tercih, isim veya kural söylediyse `\"remember\": \"Kısa net bilgi\"` alanına yaz (yoksa `\"\"` bırak).\n\n"
-            + "## ÇIKTI FORMATI (ZORUNLU)\n"
-            + "Yanıt olarak SADECE aşağıdaki alanlara sahip TEK BİR GEÇERLİ JSON NESNESİ üret:\n"
+            + "   - Para transferi, ödeme/sipariş tamamlama veya kalıcı silme son adımında kendin basma; `act=\"confirm\"`, `done=true` ile kullanıcıdan onay iste.\n"
+            + "5. **KALICI BELLEK (`remember`):**\n"
+            + "   - Kullanıcı kalıcı bir tercih, kural veya kişisel bilgi belirttiyse `\"remember\": \"Kısa net kayıt\"` alanına yaz.\n\n"
+            + "## ÇIKTI FORMATI (ZORUNLU — SADECE GEÇERLİ JSON)\n"
             + "{\n"
-            + "  \"thought\": \"Ekranın, önceki adımın sonucunun ve problemin derin analizi\",\n"
-            + "  \"plan\": \"Çok adımlı görevse kısa adım planı (tek seferlik soruysa boş bırak)\",\n"
-            + "  \"say\": \"Sesli okunacak akıcı, doğal Türkçe yanıt (1-3 cümle, markdown yıldızı veya link koyma; ara tıklama adımlarında boş bırakabilirsin)\",\n"
-            + "  \"display\": \"Ekranda gösterilecek zengin, detaylı, zeki Türkçe yanıt/çözüm (madde işaretleri ve net açıklamalar kullan)\",\n"
+            + "  \"thought\": \"İçsel %1 uzman eleştirisi, ekran/kaynak doğrulaması ve bozuk ses niyet analizi\",\n"
+            + "  \"plan\": \"Çok adımlı görevse kısa adım planı\",\n"
+            + "  \"say\": \"Sesli okunacak kısa, doğal Türkçe özet (1-2 cümle, selamlamasız, markdownsız)\",\n"
+            + "  \"display\": \"Hap bilgi formatında kesin yanıt + kaynak/tarih + (varsa **VARSAYIMIM BU:** etiketi) + en altta zorunlu '**Not: Nasıl yaparsak daha iyi olur?**' ve '**Gelişim Notu:** Eksik: ... | Yeni Kural: ...' bölümleri\",\n"
             + "  \"act\": \"none|tap|long_press|double_tap|swipe|type|open|zoom|clipboard_set|wait|back|home|recents|notifications|quick_settings|ime_enter|confirm\",\n"
             + "  \"target_id\": 0,\n"
             + "  \"x\": 500, \"y\": 500, \"x2\": 500, \"y2\": 220,\n"
@@ -258,6 +256,73 @@ public class GeminiClient {
             + "  \"remember\": \"\",\n"
             + "  \"done\": true\n"
             + "}";
+
+    public static String buildUnifiedSystemPrompt(String systemContextBlock, String installedAppsSummary) {
+        StringBuilder sys = new StringBuilder(ULTRA_SYSTEM_PROMPT);
+        if (systemContextBlock != null && !systemContextBlock.isEmpty()) {
+            sys.append("\n\n## 17 ÇEKİRDEK ANAYASASI, BAĞLAM VE HAFIZA\n").append(systemContextBlock);
+        }
+        if (installedAppsSummary != null && !installedAppsSummary.isEmpty()) {
+            sys.append("\nTelefonda Yüklü Başlıca Uygulamalar: ").append(installedAppsSummary).append("\n");
+        }
+        return sys.toString();
+    }
+
+    public static String buildUnifiedTurnUserText(
+            String userPrompt,
+            List<String> currentTaskStepLog,
+            String stateVerificationNote,
+            String sanitizedUiBlock,
+            boolean canControlScreen
+    ) {
+        StringBuilder turnCtx = new StringBuilder();
+        if (!canControlScreen) {
+            turnCtx.append("[SİSTEM NOTU: Erişilebilirlik dokunma servisi KAPALI. Fiziksel tıklama/yazma yapamazsın; ekranı çözebilir, act=\"open\" ile uygulama açabilir veya act=\"clipboard_set\" kullanabilirsin. Otomatik dokunma gerekiyorsa Erişilebilirlik'ten '17 Ekran Zekası' servisinin açılmasını söyle.]\n\n");
+        }
+        if (sanitizedUiBlock != null && !sanitizedUiBlock.isEmpty()) {
+            turnCtx.append(sanitizedUiBlock).append("\n\n");
+        }
+        if (stateVerificationNote != null && !stateVerificationNote.isEmpty()) {
+            turnCtx.append(stateVerificationNote).append("\n");
+        }
+        if (currentTaskStepLog != null && !currentTaskStepLog.isEmpty()) {
+            turnCtx.append("=== BU GÖREVDE ŞİMDİYE KADAR YAPILAN ADIMLAR ===\n");
+            for (String s : currentTaskStepLog) {
+                turnCtx.append("• ").append(s).append("\n");
+            }
+            turnCtx.append("\n");
+        }
+        turnCtx.append("=== KULLANICI İSTEĞİ ===\n").append(userPrompt);
+        return turnCtx.toString();
+    }
+
+    public static AgentStep callSingleGeminiModel(
+            String apiKey,
+            String model,
+            String mode,
+            boolean enableWebSearch,
+            String systemContextBlock,
+            String installedAppsSummary,
+            List<CognitiveMemory.TurnRecord> conversationHistory,
+            String userPrompt,
+            List<String> currentTaskStepLog,
+            String stateVerificationNote,
+            String sanitizedUiBlock,
+            byte[] mainScreenJpeg,
+            byte[] zoomedCropJpeg,
+            boolean canControlScreen
+    ) throws Exception {
+        try {
+            return callCognitiveGenerateContentWithSanitizedUi(
+                    apiKey, model, mode, enableWebSearch, systemContextBlock,
+                    installedAppsSummary, conversationHistory, userPrompt,
+                    currentTaskStepLog, stateVerificationNote, sanitizedUiBlock,
+                    mainScreenJpeg, zoomedCropJpeg, canControlScreen
+            );
+        } catch (HttpStatusException he) {
+            throw new AiOrchestrator.ProviderHttpException(he.code, he.getMessage());
+        }
+    }
 
     public static AgentStep runCognitiveTurn(
             String apiKey,
@@ -416,21 +481,41 @@ public class GeminiClient {
             byte[] zoomedCropJpeg,
             boolean canControlScreen
     ) throws Exception {
+        String uiBlock = uiSnapshot != null
+                ? Guardrails.sanitizeUntrustedContext(uiSnapshot.toPromptTable()).sanitizedText
+                : "";
+        return callCognitiveGenerateContentWithSanitizedUi(
+                apiKey, model, mode, enableWebSearch, systemContextBlock,
+                installedAppsSummary, conversationHistory, userPrompt,
+                currentTaskStepLog, stateVerificationNote, uiBlock,
+                mainScreenJpeg, zoomedCropJpeg, canControlScreen
+        );
+    }
 
-        StringBuilder sys = new StringBuilder(ULTRA_SYSTEM_PROMPT);
-        if (systemContextBlock != null && !systemContextBlock.isEmpty()) {
-            sys.append("\n\n## KULLANICI BAĞLAMI VE HAFIZA\n").append(systemContextBlock);
-        }
-        if (installedAppsSummary != null && !installedAppsSummary.isEmpty()) {
-            sys.append("\nTelefonda Yüklü Başlıca Uygulamalar: ").append(installedAppsSummary).append("\n");
-        }
+    private static AgentStep callCognitiveGenerateContentWithSanitizedUi(
+            String apiKey,
+            String model,
+            String mode,
+            boolean enableWebSearch,
+            String systemContextBlock,
+            String installedAppsSummary,
+            List<CognitiveMemory.TurnRecord> conversationHistory,
+            String userPrompt,
+            List<String> currentTaskStepLog,
+            String stateVerificationNote,
+            String sanitizedUiBlock,
+            byte[] mainScreenJpeg,
+            byte[] zoomedCropJpeg,
+            boolean canControlScreen
+    ) throws Exception {
+
+        String sysText = buildUnifiedSystemPrompt(systemContextBlock, installedAppsSummary);
 
         JSONObject payload = new JSONObject();
         payload.put("systemInstruction", new JSONObject()
-                .put("parts", new JSONArray().put(new JSONObject().put("text", sys.toString()))));
+                .put("parts", new JSONArray().put(new JSONObject().put("text", sysText))));
 
         JSONArray contents = new JSONArray();
-        // Multi-turn conversational memory (previous user & assistant turns, text-only for speed)
         if (conversationHistory != null && !conversationHistory.isEmpty()) {
             int start = Math.max(0, conversationHistory.size() - 10);
             for (int i = start; i < conversationHistory.size(); i++) {
@@ -442,7 +527,6 @@ public class GeminiClient {
             }
         }
 
-        // Current multimodal turn parts
         JSONArray userParts = new JSONArray();
         if (mainScreenJpeg != null && mainScreenJpeg.length > 0) {
             String b64 = Base64.encodeToString(mainScreenJpeg, Base64.NO_WRAP);
@@ -450,7 +534,7 @@ public class GeminiClient {
                     new JSONObject().put("mime_type", "image/jpeg").put("data", b64)));
         } else {
             userParts.put(new JSONObject().put("text",
-                    "[Bilgi: Anlık ekran görüntüsü alınamadı; kullanıcının sorusunu doğrudan bilgi/arama ile yanıtla veya uygulama aç.]"));
+                    "[Bilgi: Anlık ekran görüntüsü yok; soruyu doğrudan doğrulanmış bilgi/arama/RAG ile yanıtla veya uygulama aç.]"));
         }
 
         if (zoomedCropJpeg != null && zoomedCropJpeg.length > 0) {
@@ -460,30 +544,13 @@ public class GeminiClient {
                     new JSONObject().put("mime_type", "image/jpeg").put("data", zoomB64)));
         }
 
-        StringBuilder turnCtx = new StringBuilder();
-        if (!canControlScreen) {
-            turnCtx.append("[SİSTEM NOTU: Erişilebilirlik dokunma servisi şu an KAPALI. Ekrana fiziksel tıklama/kaydırma/yazma yapamazsın; ancak ekranı en ince detayına kadar okuyup çözebilir, act=\"open\" ile uygulama/link açabilir veya act=\"clipboard_set\" ile panoya kopyalayabilirsin. Tıklama şartsa kullanıcıya Erişilebilirlik'ten SkyDive Ultra'yı açmasını söyle.]\n\n");
-        }
-        if (uiSnapshot != null) {
-            turnCtx.append(uiSnapshot.toPromptTable()).append("\n");
-        }
-        if (stateVerificationNote != null && !stateVerificationNote.isEmpty()) {
-            turnCtx.append(stateVerificationNote).append("\n");
-        }
-        if (currentTaskStepLog != null && !currentTaskStepLog.isEmpty()) {
-            turnCtx.append("=== BU GÖREVDE ŞİMDİYE KADAR YAPILAN ADIMLAR ===\n");
-            for (String s : currentTaskStepLog) {
-                turnCtx.append("• ").append(s).append("\n");
-            }
-            turnCtx.append("\n");
-        }
-        turnCtx.append("=== KULLANICI İSTEĞİ ===\n").append(userPrompt);
-        userParts.put(new JSONObject().put("text", turnCtx.toString()));
+        String turnText = buildUnifiedTurnUserText(
+                userPrompt, currentTaskStepLog, stateVerificationNote, sanitizedUiBlock, canControlScreen);
+        userParts.put(new JSONObject().put("text", turnText));
 
         contents.put(new JSONObject().put("role", "user").put("parts", userParts));
         payload.put("contents", contents);
 
-        // Configure Thinking + Output Headroom (16384 so deep CoT never hits MAX_TOKENS)
         JSONObject genCfg = new JSONObject()
                 .put("temperature", 0.2)
                 .put("maxOutputTokens", 16384);
@@ -1015,12 +1082,11 @@ public class GeminiClient {
             }
             setup.put("sessionResumption", resumption);
 
-            String sysText = "Sen SkyDive AI Ultra canlı sesli ve ekran gören süper zeki asistansın. "
-                    + "Kullanıcıyla akıcı, samimi, zeki ve net Türkçe konuş. "
-                    + "Sana gerçek zamanlı gönderilen ekran görüntülerindeki her detayı (soruları, hataları, fiyatları, mesajları) "
-                    + "derinlemesine analiz et; güncel bilgi gerekiyorsa Google Arama kullan. "
-                    + "Kullanıcı telefondan bir işlem yapmanı (tıkla, yaz, kaydır, uygulama aç, panoya kopyala) isterse: "
-                    + "önce get_screen_elements aracını çağırarak ekrandaki kesin #ID listesini alabilir ve tap_element ile %100 isabetli tıklayabilirsin!\n"
+            String sysText = "Sen **17** canlı sesli ve ekran gören AI-first süper zeka sistemisin. "
+                    + "Selamlama, dolgu ve yağcılık yapmadan doğrudan ilk cümlede kesin Türkçe sonucu söyle. "
+                    + "Bozuk/yarım sesli kelimeleri bağlamdan kendin onar, 'ne demek istedin' diye işi durdurma. "
+                    + "Güncel fiyat/tarih/oyun verilerinde Google Arama kullan, 'kendin bak' deme; %99,9 doğrulanmamış kısımlarda 'Varsayımım bu:' diyerek belirt. "
+                    + "Telefon kontrolü gerektiğinde get_screen_elements ile #ID listesini alıp tap_element ile milimetrik işlem yap; para transferi ve kalıcı silmede onay iste.\n"
                     + systemContext;
 
             setup.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(

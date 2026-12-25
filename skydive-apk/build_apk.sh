@@ -22,9 +22,9 @@ echo "[1/6] Compiling resources with aapt2 ($LATEST_BT)..."
   --auto-add-overlay \
   build/res.zip
 
-echo "[2/6] Compiling Java sources..."
+echo "[2/6] Compiling Java sources (strict -Xlint:all -Werror)..."
 mapfile -t JAVA_FILES < <(find build/gen src -name "*.java" | sort)
-javac -source 11 -target 11 -Xlint:-options -encoding UTF-8 -cp "$ANDROID_JAR" -d build/classes "${JAVA_FILES[@]}"
+javac -source 11 -target 11 -Xlint:all,-options -Werror -encoding UTF-8 -cp "$ANDROID_JAR" -d build/classes "${JAVA_FILES[@]}"
 
 echo "[3/6] Dexing bytecode with d8..."
 mapfile -t CLASS_FILES < <(find build/classes -name "*.class" | sort)
@@ -39,7 +39,7 @@ PY
 echo "[4/6] Aligning APK..."
 "$BUILD_TOOLS/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk
 
-echo "[5/6] Signing APK (v1 + v2 + v3)..."
+echo "[5/6] Signing APK (v1 + v2 + v3) -> dist/17.apk & dist/SkyDive-Freefall.apk..."
 keytool -genkeypair \
   -keystore build/skydive.keystore \
   -storepass skydive123 \
@@ -48,7 +48,7 @@ keytool -genkeypair \
   -keyalg RSA \
   -keysize 2048 \
   -validity 10000 \
-  -dname "CN=SkyDive AI,O=Freefall,C=TR" >/dev/null 2>&1
+  -dname "CN=17 AI,O=Freefall,C=TR" >/dev/null 2>&1
 
 "$BUILD_TOOLS/apksigner" sign \
   --ks build/skydive.keystore \
@@ -57,10 +57,12 @@ keytool -genkeypair \
   --v1-signing-enabled true \
   --v2-signing-enabled true \
   --v3-signing-enabled true \
-  --out dist/SkyDive-Freefall.apk \
+  --out dist/17.apk \
   build/aligned.apk
 
+cp -f dist/17.apk dist/SkyDive-Freefall.apk
+
 echo "[6/6] Verifying APK..."
-"$BUILD_TOOLS/apksigner" verify --verbose dist/SkyDive-Freefall.apk
-"$BUILD_TOOLS/aapt2" dump badging dist/SkyDive-Freefall.apk | awk 'NR<=20'
-ls -lh dist/SkyDive-Freefall.apk
+"$BUILD_TOOLS/apksigner" verify --verbose dist/17.apk
+"$BUILD_TOOLS/aapt2" dump badging dist/17.apk | awk 'NR<=20'
+ls -lh dist/17.apk dist/SkyDive-Freefall.apk

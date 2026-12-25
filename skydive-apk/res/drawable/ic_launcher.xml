@@ -4,13 +4,24 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Deep Slate-Indigo Background -->
     <path
-        android:fillColor="#0B0F19"
+        android:fillColor="#0B1020"
         android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle Inner Rounded Frame -->
     <path
-        android:fillColor="#2563EB"
-        android:pathData="M54,18A36,36 0 1,1 18,54A36,36 0 0,1 54,18z" />
+        android:fillColor="#151F38"
+        android:pathData="M18,18h72v72h-72z" />
+    <!-- Crisp Geometric Digit '1' -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,32L70,68L54,59L38,68Z" />
+        android:fillColor="#F8FAFC"
+        android:pathData="M36,34 L45,30 L45,76 L37,76 L37,40 L32,42 Z" />
+    <!-- Crisp Geometric Digit '7' with Electric Indigo Accent -->
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M53,30 L78,30 L78,37 L63,76 L54,76 L69,38 L53,38 Z" />
+    <!-- Precision Horizon Bar -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M32,83 L76,83 L76,86 L32,86 Z" />
 </vector>

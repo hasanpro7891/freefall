@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SkyDive AI Ultra</string>
-    <string name="acc_service_label">SkyDive Ultra Ekran Zekası &amp; Kontrolü</string>
-    <string name="acc_service_desc">SkyDive AI Ultra asistanının ekrandaki butonları, yazıları ve kutuları Set-of-Mark teknolojisiyle milimetrik tanımasını ve istediğiniz işlemleri hatasız yapmasını sağlar.</string>
+    <string name="app_name">17</string>
+    <string name="acc_service_label">17 Ekran Zekası &amp; Otonom Kontrol</string>
+    <string name="acc_service_desc">17 süper zeka asistanının ekrandaki arayüz elemanlarını Set-of-Mark (#ID) teknolojisiyle milimetrik tanımasını, bağlamı analiz etmesini ve onaylı otomasyon adımlarını güvenli şekilde yürütmesini sağlar.</string>
 </resources>

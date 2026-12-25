@@ -114,6 +114,8 @@ public class SkyDiveService extends Service {
     private Button micActionBtn;
     private boolean isExpanded = true;
     private volatile String lastDisplayAnswer = "";
+    private volatile String lastRationaleText = "";
+    private volatile long lastPersistedMessageId = -1L;
 
     // High-res 1080p Screen Capture
     private MediaProjection mediaProjection;
@@ -212,14 +214,15 @@ public class SkyDiveService extends Service {
 
     private void speakOut(String rawText) {
         if (isTtsMuted() || rawText == null || !ttsReady || tts == null) return;
-        String clean = GeminiClient.stripMarkdownForSpeech(rawText, 900);
+        String withoutFooter = MasterPromptConstitution.stripFooterForVoice(rawText);
+        String clean = GeminiClient.stripMarkdownForSpeech(withoutFooter, 900);
         if (clean.isEmpty()) return;
         try {
             // Split into natural sentence chunks (<= 350 chars) for instant TTFA and 0 truncation
             List<String> chunks = splitIntoSpeechChunks(clean, 340);
             for (int i = 0; i < chunks.size(); i++) {
                 int queueMode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-                tts.speak(chunks.get(i), queueMode, null, "skydive_u_" + i);
+                tts.speak(chunks.get(i), queueMode, null, "seventeen_u_" + i);
             }
         } catch (Throwable ignored) {
         }
@@ -272,7 +275,7 @@ public class SkyDiveService extends Service {
         }
 
         createNotifChannel();
-        Notification notif = buildNotification("SkyDive AI Ultra aktif — yüzen asistana dokunun");
+        Notification notif = buildNotification("17 AI-First Asistan aktif — yüzen panele dokunun");
 
         int resCode = intent != null ? intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) : Activity.RESULT_CANCELED;
         Intent resData = extractProjectionData(intent);
@@ -446,6 +449,8 @@ public class SkyDiveService extends Service {
     }
 
     private void buildFloatingOverlay() {
+        final DesignTokens.Palette pal = DesignTokens.palette(this);
+
         rootContainer = new LinearLayout(this) {
             @Override
             public boolean dispatchKeyEvent(KeyEvent event) {
@@ -469,36 +474,47 @@ public class SkyDiveService extends Service {
         };
         rootContainer.setOrientation(LinearLayout.VERTICAL);
 
-        // 1. Compact Edge-Snapping Pill ("🧠 SkyDive")
+        // 1. Compact Edge-Snapping Pill ("🟢 17")
         compactPill = new TextView(this);
-        compactPill.setText("🧠 SkyDive");
+        compactPill.setText("🟢 17");
+        compactPill.setContentDescription("17 yüzen asistanını genişlet");
         compactPill.setTextColor(Color.WHITE);
-        compactPill.setTextSize(13.5f);
+        compactPill.setTextSize(14f);
         compactPill.setTypeface(Typeface.DEFAULT_BOLD);
-        compactPill.setPadding(dp(14), dp(10), dp(14), dp(10));
-        compactPill.setBackground(roundBg(0xEE1E3A8A, 0xFF60A5FA, 24));
+        compactPill.setMinimumHeight(dp(44));
+        compactPill.setGravity(Gravity.CENTER);
+        compactPill.setPadding(dp(16), dp(10), dp(16), dp(10));
+        compactPill.setBackground(roundBg(pal.accentPrimary, pal.borderFocus, 24));
         compactPill.setVisibility(View.GONE);
         rootContainer.addView(compactPill);
 
-        // 2. Expanded Pro HUD Card
+        // 2. Expanded "17" Mobile Bottom-Sheet / Draggable HUD Card
         expandedCard = new LinearLayout(this);
         expandedCard.setOrientation(LinearLayout.VERTICAL);
-        expandedCard.setPadding(dp(12), dp(10), dp(12), dp(11));
-        expandedCard.setBackground(roundBg(0xF5090D16, 0xFF2B3F66, 18));
-        int cardWidthPx = Math.min(dp(336), Math.max(dp(285), screenWidth - dp(20)));
+        expandedCard.setPadding(dp(12), dp(10), dp(12), dp(12));
+        expandedCard.setBackground(roundBg(pal.bgSurface, pal.borderSubtle, 18));
+        int cardWidthPx = Math.min(dp(348), Math.max(dp(290), screenWidth - dp(16)));
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                 cardWidthPx, LinearLayout.LayoutParams.WRAP_CONTENT);
         rootContainer.addView(expandedCard, cardLp);
 
-        // Header Row (Drag Handle + Status + Mode Cycle + Mute + Minimize + Close)
+        // Drag Handle Pill Indicator (Bottom-Sheet Affordance)
+        View handleBar = new View(this);
+        handleBar.setBackground(roundBg(pal.borderSubtle, 0, 4));
+        LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        hbLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hbLp.bottomMargin = dp(6);
+        expandedCard.addView(handleBar, hbLp);
+
+        // Header Row (Drag Handle + 17 Status + Mode Cycle + Mute + Minimize + Close)
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         statusTitle = new TextView(this);
-        statusTitle.setText("🟢 SkyDive Ultra");
-        statusTitle.setTextColor(Color.WHITE);
-        statusTitle.setTextSize(13f);
+        statusTitle.setText("🟢 17 Hazır");
+        statusTitle.setTextColor(pal.textPrimary);
+        statusTitle.setTextSize(13.5f);
         statusTitle.setSingleLine(true);
         statusTitle.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -507,26 +523,27 @@ public class SkyDiveService extends Service {
         modeChip = new TextView(this);
         modeChip.setTextSize(11f);
         modeChip.setTypeface(Typeface.DEFAULT_BOLD);
-        modeChip.setPadding(dp(8), dp(4), dp(8), dp(4));
+        modeChip.setPadding(dp(9), dp(5), dp(9), dp(5));
+        modeChip.setContentDescription("Çalışma modunu değiştir");
         modeChip.setOnClickListener(v -> cycleIntelligenceMode());
         header.addView(modeChip);
 
-        muteBtn = makeTopIconBtn(" 🔊 ");
+        muteBtn = makeTopIconBtn(" 🔊 ", pal, "Sesli yanıtı aç veya kapat");
         muteBtn.setOnClickListener(v -> toggleTtsMute());
         header.addView(muteBtn);
 
-        TextView minBtn = makeTopIconBtn(" — ");
+        TextView minBtn = makeTopIconBtn(" — ", pal, "Paneli küçült");
         minBtn.setOnClickListener(v -> setOverlayExpanded(false));
         header.addView(minBtn);
 
-        TextView closeBtn = makeTopIconBtn(" ✕ ");
-        closeBtn.setTextColor(0xFFFCA5A5);
+        TextView closeBtn = makeTopIconBtn(" ✕ ", pal, "17 servisini kapat");
+        closeBtn.setTextColor(pal.accentDanger);
         closeBtn.setOnClickListener(v -> stopSelf());
         header.addView(closeBtn);
 
         expandedCard.addView(header);
 
-        // Quick Genius Action Chips Bar
+        // Quick AI-First Action Chips Bar (Solve, Research, Reply, Model Switcher, Rationale, Feedback, Copy, Share)
         HorizontalScrollView chipScroll = new HorizontalScrollView(this);
         chipScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout.LayoutParams chipScrollLp = new LinearLayout.LayoutParams(
@@ -536,40 +553,69 @@ public class SkyDiveService extends Service {
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        chipRow.addView(makeQuickChip("🔍 Çöz", () -> triggerQuickPrompt(
-                "Ekrandaki soruyu, sınav/matematik problemini, kod hatasını veya karmaşık içeriği tüm detaylarıyla adım adım analiz et, doğrula ve kesin çözümü ver.")));
-        chipRow.addView(makeQuickChip("📝 Özet+Ara", () -> triggerQuickPrompt(
-                "Ekrandaki içeriği eksiksiz özetle. Eğer bir ürün, fiyat, haber veya iddia varsa Google Arama ile güncel verileri araştırıp karşılaştır.")));
-        chipRow.addView(makeQuickChip("✍️ Yanıtla", () -> triggerQuickPrompt(
-                "Ekrandaki mesaja, yoruma veya e-postaya bağlama en uygun, zeki ve doğal Türkçe yanıtı hazırla ve act=\"clipboard_set\" ile panoya kopyala.")));
-        chipRow.addView(makeQuickChip("🧠 Düşünce", () -> {
+        chipRow.addView(makeQuickChip("🔍 Çöz", pal, () -> triggerQuickPrompt(
+                "Ekrandaki soruyu, sınav/matematik problemini, kod hatasını veya karmaşık içeriği tüm detaylarıyla analiz et, doğrula ve hap bilgi formatında kesin çözümü ver.")));
+        chipRow.addView(makeQuickChip("📝 Özet+Ara", pal, () -> triggerQuickPrompt(
+                "Ekrandaki içeriği eksiksiz özetle. Fiyat, ürün, etkinlik veya iddia varsa güncel kaynaklarla doğrula ve tarih belirt.")));
+        chipRow.addView(makeQuickChip("✍️ Yanıtla", pal, () -> triggerQuickPrompt(
+                "Ekrandaki mesaja veya e-postaya bağlama en uygun, net Türkçe yanıtı hazırla ve act=\"clipboard_set\" ile panoya kopyala.")));
+        chipRow.addView(makeQuickChip("🔄 Model", pal, () -> {
+            String msg = AiOrchestrator.cycleNextActiveRoute(this);
+            setThoughtText(msg);
+            if (thoughtBox != null) thoughtBox.setVisibility(View.VISIBLE);
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        }));
+        chipRow.addView(makeQuickChip("❓ Neden?", pal, () -> {
             showThoughts = !showThoughts;
             if (thoughtBox != null) {
+                if (showThoughts && thoughtBox.getText().length() == 0 && !lastRationaleText.isEmpty()) {
+                    thoughtBox.setText(lastRationaleText);
+                }
                 thoughtBox.setVisibility(showThoughts && thoughtBox.getText().length() > 0 ? View.VISIBLE : View.GONE);
             }
-            Toast.makeText(this, showThoughts ? "Düşünce özeti açık" : "Düşünce özeti gizli", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, showThoughts ? "Yanıt gerekçesi & kaynaklar açık" : "Gerekçe gizlendi", Toast.LENGTH_SHORT).show();
         }));
-        chipRow.addView(makeQuickChip("📋 Kopyala", () -> {
+        chipRow.addView(makeQuickChip("👍", pal, () -> {
+            DatabaseHelper.getInstance(this).recordFeedback(lastPersistedMessageId, 1, "HUD olumlu geri bildirim", "");
+            Toast.makeText(this, "Olumlu geri bildirim kaydedildi", Toast.LENGTH_SHORT).show();
+        }));
+        chipRow.addView(makeQuickChip("👎", pal, () -> {
+            DatabaseHelper.getInstance(this).recordFeedback(lastPersistedMessageId, -1,
+                    "HUD olumsuz geri bildirim", "Kullanıcı daha kısa, kaynaklı ve kesin yanıt istedi.");
+            Toast.makeText(this, "Geri bildirim öğrenildi — sonraki yanıt daha kesin olacak", Toast.LENGTH_SHORT).show();
+        }));
+        chipRow.addView(makeQuickChip("📋 Kopyala", pal, () -> {
             if (!lastDisplayAnswer.isEmpty()) {
                 SkyDiveAccessibilityService.copyToClipboard(this, lastDisplayAnswer);
                 Toast.makeText(this, "Yanıt panoya kopyalandı", Toast.LENGTH_SHORT).show();
             }
         }));
-        chipRow.addView(makeQuickChip("🧹 Temizle", () -> {
+        chipRow.addView(makeQuickChip("📤 Paylaş", pal, () -> {
+            if (!lastDisplayAnswer.isEmpty()) {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_TEXT, lastDisplayAnswer);
+                Intent chooser = Intent.createChooser(send, "17 Yanıtını Paylaş");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(chooser);
+            }
+        }));
+        chipRow.addView(makeQuickChip("🧹 Temizle", pal, () -> {
             CognitiveMemory.clearSessionTurns();
+            DatabaseHelper.getInstance(this).createNewSession("HUD Yeni Oturum");
             setThoughtText("");
-            setReplyText("Yeni sohbet başlatıldı. Uzun süreli hafızanız korundu.");
+            setReplyText("Yeni oturum başlatıldı. Kalıcı belleğiniz ve RAG kaynaklarınız korundu.");
         }));
 
         chipScroll.addView(chipRow);
         expandedCard.addView(chipScroll, chipScrollLp);
 
-        // Collapsible Thought & Multi-Step Plan Box
+        // Collapsible Rationale ("Neden bu yanıtı verdim?"), Failover Notice & Multi-Step Plan Box
         thoughtBox = new TextView(this);
-        thoughtBox.setTextColor(0xFF93C5FD);
+        thoughtBox.setTextColor(pal.textSecondary);
         thoughtBox.setTextSize(11.5f);
         thoughtBox.setPadding(dp(9), dp(6), dp(9), dp(6));
-        thoughtBox.setBackground(roundBg(0xFF0F1B33, 0xFF1E3A8A, 10));
+        thoughtBox.setBackground(roundBg(pal.bgElevated, pal.borderFocus, 10));
         thoughtBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -579,20 +625,20 @@ public class SkyDiveService extends Service {
         // Rich Answer Scroll Area
         replyScroll = new ScrollView(this);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(152));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(156));
         scrollLp.topMargin = dp(7);
-        replyScroll.setBackground(roundBg(0xFF111827, 0xFF1F2D4A, 12));
+        replyScroll.setBackground(roundBg(pal.bgInput, pal.borderSubtle, 12));
         replyScroll.setPadding(dp(10), dp(8), dp(10), dp(8));
 
         replyText = new TextView(this);
-        replyText.setText("🧠 SkyDive Ultra hazır!\n• Konuşarak veya yazarak ekranınızdaki her şeyi çözdürebilir, internette araştırtabilir veya telefonu otomatik yönetebilirsiniz.");
-        replyText.setTextColor(0xFFF1F5F9);
+        replyText.setText("17 hazır (" + AiOrchestrator.getActiveRouteSummary(this) + ").\n• Konuşarak veya yazarak ekranı çözdürebilir, yerel RAG/web kaynaklarıyla araştırtabilir veya telefonu otomatik yönetebilirsiniz.");
+        replyText.setTextColor(pal.textPrimary);
         replyText.setTextSize(13f);
         replyText.setLineSpacing(dp(2), 1.05f);
         replyScroll.addView(replyText);
         expandedCard.addView(replyScroll, scrollLp);
 
-        // Input + Send/Stop + Mic Controls Row
+        // Input + Send/Stop + Mic Controls Row (>=44dp touch targets)
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER_VERTICAL);
@@ -602,14 +648,15 @@ public class SkyDiveService extends Service {
 
         inputBox = new EditText(this);
         inputBox.setHint("Sor, çözdür veya görev ver...");
-        inputBox.setHintTextColor(0xFF64748B);
-        inputBox.setTextColor(Color.WHITE);
+        inputBox.setContentDescription("17 görev veya soru giriş kutusu");
+        inputBox.setHintTextColor(pal.textMuted);
+        inputBox.setTextColor(pal.textPrimary);
         inputBox.setTextSize(13f);
         inputBox.setSingleLine(true);
         inputBox.setInputType(InputType.TYPE_CLASS_TEXT);
         inputBox.setImeOptions(EditorInfo.IME_ACTION_SEND);
         inputBox.setPadding(dp(10), dp(8), dp(10), dp(8));
-        inputBox.setBackground(roundBg(0xFF162033, 0xFF2B3B59, 12));
+        inputBox.setBackground(roundBg(pal.bgInput, pal.borderSubtle, 12));
         inputBox.setOnTouchListener((v, ev) -> {
             if (ev.getAction() == MotionEvent.ACTION_DOWN) {
                 setWindowFocusable(true);
@@ -625,18 +672,19 @@ public class SkyDiveService extends Service {
             submitTypedPrompt();
             return true;
         });
-        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
         inLp.rightMargin = dp(5);
         controls.addView(inputBox, inLp);
 
         sendOrStopBtn = new Button(this);
         sendOrStopBtn.setAllCaps(false);
         sendOrStopBtn.setText("Sor");
+        sendOrStopBtn.setContentDescription("Soruyu gönder veya işlemi durdur");
         sendOrStopBtn.setTextColor(Color.WHITE);
         sendOrStopBtn.setTextSize(12f);
         sendOrStopBtn.setTypeface(Typeface.DEFAULT_BOLD);
         sendOrStopBtn.setPadding(dp(8), 0, dp(8), 0);
-        sendOrStopBtn.setBackground(roundBg(0xFF2563EB, 0, 12));
+        sendOrStopBtn.setBackground(roundBg(pal.accentPrimary, 0, 12));
         sendOrStopBtn.setOnClickListener(v -> {
             if (agentBusy) {
                 cancelActiveTask();
@@ -644,18 +692,19 @@ public class SkyDiveService extends Service {
                 submitTypedPrompt();
             }
         });
-        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(dp(58), dp(42));
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(dp(58), dp(44));
         sendLp.rightMargin = dp(5);
         controls.addView(sendOrStopBtn, sendLp);
 
         micActionBtn = new Button(this);
         micActionBtn.setAllCaps(false);
+        micActionBtn.setContentDescription("Sesli komut ver");
         micActionBtn.setTextColor(Color.WHITE);
         micActionBtn.setTextSize(12f);
         micActionBtn.setTypeface(Typeface.DEFAULT_BOLD);
         micActionBtn.setPadding(dp(8), 0, dp(8), 0);
         micActionBtn.setOnClickListener(v -> onMicButtonClicked());
-        LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(86), dp(42));
+        LinearLayout.LayoutParams micLp = new LinearLayout.LayoutParams(dp(88), dp(44));
         controls.addView(micActionBtn, micLp);
 
         expandedCard.addView(controls, ctrlLp);
@@ -668,24 +717,30 @@ public class SkyDiveService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         overlayParams.gravity = Gravity.TOP | Gravity.START;
-        overlayParams.x = dp(10);
-        overlayParams.y = dp(76);
+        // Responsive initial placement: bottom-sheet ergonomics on mobile portrait, split corner on landscape/tablet
+        boolean isLandscapeOrTablet = screenWidth > screenHeight || screenWidth >= dp(600);
+        overlayParams.x = isLandscapeOrTablet ? Math.max(dp(12), screenWidth - cardWidthPx - dp(14)) : dp(8);
+        overlayParams.y = isLandscapeOrTablet ? dp(64) : Math.max(dp(72), screenHeight - dp(395));
 
         attachDragListener(header, false);
+        attachDragListener(handleBar, false);
         attachDragListener(compactPill, true);
 
         refreshModeUi();
         windowManager.addView(rootContainer, overlayParams);
     }
 
-    private TextView makeQuickChip(String label, Runnable action) {
+    private TextView makeQuickChip(String label, DesignTokens.Palette pal, Runnable action) {
         TextView chip = new TextView(this);
         chip.setText(label);
-        chip.setTextColor(0xFFCBD5E1);
+        chip.setContentDescription(label);
+        chip.setTextColor(pal.textPrimary);
         chip.setTextSize(11.5f);
         chip.setTypeface(Typeface.DEFAULT_BOLD);
-        chip.setPadding(dp(9), dp(5), dp(9), dp(5));
-        chip.setBackground(roundBg(0xFF17223B, 0xFF2D3F66, 10));
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinimumHeight(dp(36));
+        chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+        chip.setBackground(roundBg(pal.chipFill, pal.borderSubtle, 10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(5);
@@ -694,12 +749,16 @@ public class SkyDiveService extends Service {
         return chip;
     }
 
-    private TextView makeTopIconBtn(String label) {
+    private TextView makeTopIconBtn(String label, DesignTokens.Palette pal, String a11y) {
         TextView tv = new TextView(this);
         tv.setText(label);
-        tv.setTextColor(0xFFCBD5E1);
-        tv.setTextSize(13.5f);
+        tv.setContentDescription(a11y);
+        tv.setTextColor(pal.textSecondary);
+        tv.setTextSize(14f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setMinimumWidth(dp(34));
+        tv.setMinimumHeight(dp(38));
         tv.setPadding(dp(5), dp(4), dp(5), dp(4));
         return tv;
     }
@@ -966,7 +1025,7 @@ public class SkyDiveService extends Service {
         if (tts != null) {
             try { tts.stop(); } catch (Throwable ignored) {}
         }
-        setStatus("🟢 SkyDive Ultra", "🧠 SkyDive");
+        setStatus("🟢 17 Hazır", "🟢 17");
         refreshModeUi();
     }
 
@@ -1019,7 +1078,7 @@ public class SkyDiveService extends Service {
             cancelActiveTask();
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            setReplyText("⚠️ Mikrofon izni verilmemiş! SkyDive uygulamasından izin verin.");
+            setReplyText("⚠️ Mikrofon izni verilmemiş! 17 uygulamasından izin verin.");
             return;
         }
         mainHandler.post(() -> {
@@ -1034,7 +1093,7 @@ public class SkyDiveService extends Service {
                     @Override
                     public void onReadyForSpeech(Bundle params) {
                         sttListening = true;
-                        setStatus("🎙️ Dinliyorum...", "🎙️ Dinliyor");
+                        setStatus("🎙️ Dinliyorum...", "🎙️ 17");
                         refreshModeUi();
                     }
 
@@ -1051,7 +1110,7 @@ public class SkyDiveService extends Service {
                     @Override
                     public void onError(int error) {
                         sttListening = false;
-                        setStatus("🟢 SkyDive Ultra", "🧠 SkyDive");
+                        setStatus("🟢 17 Hazır", "🟢 17");
                         refreshModeUi();
                         setReplyText(humanizeSpeechError(error));
                     }
@@ -1098,7 +1157,7 @@ public class SkyDiveService extends Service {
                 return "🎙️ Konuşma duyulamadı. Mikrofon butonuna basıp tekrar söyleyin veya kutuya yazın.";
             case SpeechRecognizer.ERROR_NETWORK:
             case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                return "🌐 Ses tanıma için internet bağlantısı kontrol edin.";
+                return "🌐 Ses tanıma için internet bağlantısını kontrol edin.";
             case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
                 return "⏳ Ses motoru meşguldü, tekrar dokunun.";
             case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
@@ -1119,9 +1178,8 @@ public class SkyDiveService extends Service {
     }
 
     private void runCognitiveTask(final String userPrompt) {
-        final String apiKey = getApiKey();
-        if (apiKey.isEmpty()) {
-            setReplyText("⚠️ Gemini API anahtarı girilmemiş! SkyDive Ultra uygulamasını açıp anahtarınızı doğrulayın.");
+        if (!AiOrchestrator.hasAnyConfiguredKey(this)) {
+            setReplyText("⚠️ API anahtarı bulunamadı! 17 uygulamasının Ayarlar sekmesinden Gemini (AIza...) veya NVIDIA NIM (nvapi-...) anahtarınızı kaydedin.");
             return;
         }
         if (agentBusy) return;
@@ -1129,12 +1187,10 @@ public class SkyDiveService extends Service {
         taskCancelRequested = false;
 
         final String mode = !"live".equals(getMode()) ? getMode() : "ultra";
-        final String lockedModel = CognitiveMemory.getLockedModel(this);
-        final boolean webSearch = CognitiveMemory.isWebSearchEnabled(this);
 
-        setStatus("🔵 Düşünüyor...", "🔵 Analiz...");
-        setThoughtText("🧠 Ekran + UI Ağacı taranıyor ve derin muhakeme başlatılıyor...");
-        setReplyText("🗣️ Siz: " + userPrompt + "\n\n⏳ SkyDive Ultra analiz ediyor...");
+        setStatus("🔵 17 Analiz Ediyor...", "🔵 17");
+        setThoughtText("🧠 Ekran, UI Ağacı, yerel RAG ve en iyi aktif model (" + AiOrchestrator.getActiveRouteSummary(this) + ") çalıştırılıyor...");
+        setReplyText("🗣️ Siz: " + userPrompt + "\n\n⏳ 17 analiz ediyor...");
         refreshModeUi();
 
         new Thread(() -> {
@@ -1147,9 +1203,7 @@ public class SkyDiveService extends Service {
             String finalAnswerForMemory = "";
 
             try {
-                String sysCtx = CognitiveMemory.buildSystemContextBlock(SkyDiveService.this);
-                String appsCatalog = SkyDiveAccessibilityService.getInstalledAppsSummary(SkyDiveService.this);
-                List<CognitiveMemory.TurnRecord> convHistory = CognitiveMemory.getSessionTurnsSnapshot();
+                long sessionId = DatabaseHelper.getInstance(SkyDiveService.this).getActiveSessionId();
 
                 for (int stepIdx = 1; stepIdx <= 12; stepIdx++) {
                     if (taskCancelRequested) break;
@@ -1174,51 +1228,45 @@ public class SkyDiveService extends Service {
                         }
                     }
 
-                    boolean canControl = (SkyDiveAccessibilityService.getInstance() != null);
-                    setStatus("🧠 Adım " + stepIdx + " düşünülüyor...", "🧠 Adım " + stepIdx);
+                    boolean canControl = (SkyDiveAccessibilityService.getInstance() != null)
+                            && ToolRegistry.isToolEnabled(SkyDiveService.this, "screen_act");
+                    setStatus("🧠 17 · Adım " + stepIdx, "🧠 17");
 
-                    GeminiClient.AgentStep step = GeminiClient.runCognitiveTurn(
-                            apiKey,
+                    AiOrchestrator.OrchestratorResult orch = AiOrchestrator.orchestrateTurn(
+                            SkyDiveService.this,
+                            sessionId,
                             mode,
-                            lockedModel,
-                            webSearch,
-                            sysCtx,
-                            appsCatalog,
-                            convHistory,
                             userPrompt,
                             taskSteps,
                             verificationNote,
                             ps.uiSnapshot,
                             ps.annotatedJpeg,
                             pendingZoomCrop,
-                            canControl
+                            canControl,
+                            true
                     );
                     pendingZoomCrop = null;
 
                     if (taskCancelRequested) break;
 
-                    // Save newly learned semantic fact if provided
-                    if (step.remember != null && !step.remember.isEmpty()) {
-                        CognitiveMemory.saveFact(SkyDiveService.this, step.remember);
-                    }
+                    GeminiClient.AgentStep step = orch.step;
+                    lastPersistedMessageId = orch.persistedMessageId;
+                    lastRationaleText = orch.rationale;
 
-                    // Show reasoning & plan summary
+                    // Show rationale, failover notice & multi-step plan summary
                     StringBuilder th = new StringBuilder();
-                    if (!step.usedModel.isEmpty()) {
-                        th.append("⚡ Model: ").append(step.usedModel);
-                    }
+                    th.append(orch.rationale);
                     if (!step.plan.isEmpty()) {
-                        if (th.length() > 0) th.append("\n");
-                        th.append("📋 Plan: ").append(step.plan);
-                    }
-                    if (!step.thought.isEmpty()) {
-                        if (th.length() > 0) th.append("\n");
-                        String shortTh = step.thought.length() > 260 ? step.thought.substring(0, 260) + "…" : step.thought;
-                        th.append("🧠 Muhakeme: ").append(shortTh);
+                        th.append("\n📋 Plan: ").append(step.plan);
                     }
                     setThoughtText(th.toString());
+                    if (!orch.failoverNotice.isEmpty()) {
+                        mainHandler.post(() -> {
+                            if (thoughtBox != null) thoughtBox.setVisibility(View.VISIBLE);
+                        });
+                    }
 
-                    // Build rich HUD display output with verified Google Search citations
+                    // Build rich HUD display output with verified Web & RAG citations
                     StringBuilder disp = new StringBuilder();
                     if (!step.display.isEmpty()) {
                         disp.append(step.display);
@@ -1226,7 +1274,7 @@ public class SkyDiveService extends Service {
                         disp.append(step.say);
                     }
                     if (!step.sources.isEmpty()) {
-                        disp.append("\n\n🌐 Doğrulanan Kaynaklar:\n");
+                        disp.append("\n\n📚 Doğrulanan Kaynaklar:\n");
                         for (String src : step.sources) {
                             disp.append("• ").append(src).append("\n");
                         }
@@ -1264,11 +1312,16 @@ public class SkyDiveService extends Service {
                     }
 
                     // Execute UI action with Ghost Touch-Passthrough so we NEVER tap our own overlay!
-                    setStatus("🟠 Uyguluyor: " + step.act, "🟠 İşlem...");
+                    setStatus("🟠 17 Uyguluyor: " + step.act, "🟠 17");
                     prevFrameHash = ps.frameHash;
                     prevTreeSig = ps.uiSnapshot != null ? ps.uiSnapshot.treeSignature : 0L;
 
+                    long actStart = System.currentTimeMillis();
                     String execResult = executePrecisionAction(ps.uiSnapshot, step);
+                    DatabaseHelper.getInstance(SkyDiveService.this).logToolCall(
+                            sessionId, "screen_act:" + step.act, step.text, execResult, "OK",
+                            System.currentTimeMillis() - actStart);
+
                     prevActionSummary = step.act
                             + (step.targetId > 0 ? " #" + step.targetId : "")
                             + (!step.text.isEmpty() ? " \"" + step.text + "\"" : "")
@@ -1293,12 +1346,13 @@ public class SkyDiveService extends Service {
                     } else if (!taskSteps.isEmpty()) {
                         CognitiveMemory.addTurn("model", "Tamamlanan adımlar: " + taskSteps.get(taskSteps.size() - 1));
                     }
-                    setStatus("🟢 SkyDive Ultra", "🧠 SkyDive");
+                    setStatus("🟢 17 Hazır", "🟢 17");
                 }
             } catch (Exception e) {
                 if (!taskCancelRequested) {
-                    setStatus("⚠️ Bağlantı/Model Uyarısı", "⚠️ SkyDive");
-                    setReplyText("❌ Hata: " + e.getMessage());
+                    setStatus("⚠️ 17 Bağlantı/Model Uyarısı", "⚠️ 17");
+                    setReplyText("❌ İşlem tamamlanamadı: " + e.getMessage()
+                            + "\n• Çözüm: Üstteki '🔄 Model' çipine dokunarak başka bir aktif modele geçin veya Ayarlar'dan API anahtarınızı/internetinizi kontrol edin.");
                 }
             } finally {
                 agentBusy = false;
@@ -1309,7 +1363,7 @@ public class SkyDiveService extends Service {
                 }
                 refreshModeUi();
             }
-        }, "skydive-ultra-cognitive").start();
+        }, "seventeen-ai-orchestrator").start();
     }
 
     private void waitForUiTransition(long oldTreeSig, long maxWaitMs) {
@@ -1337,10 +1391,16 @@ public class SkyDiveService extends Service {
         String act = step.act;
 
         if ("open".equals(act)) {
+            if (!ToolRegistry.isToolEnabled(this, "app_launcher")) {
+                return "Uygulama açma aracı Araçlar sekmesinden kapatılmış";
+            }
             boolean ok = SkyDiveAccessibilityService.launchAppOrUrl(this, step.text);
             return ok ? (step.text + " açıldı") : (step.text + " bulunamadı");
         }
         if ("clipboard_set".equals(act)) {
+            if (!ToolRegistry.isToolEnabled(this, "clipboard_tool")) {
+                return "Pano aracı Araçlar sekmesinden kapatılmış";
+            }
             boolean ok = SkyDiveAccessibilityService.copyToClipboard(this, step.text);
             return ok ? "panoya kopyalandı" : "pano hatası";
         }
@@ -1349,9 +1409,13 @@ public class SkyDiveService extends Service {
             return "beklendi";
         }
 
+        if (!ToolRegistry.isToolEnabled(this, "screen_act")) {
+            return "Otonom ekran kontrolü yetkisi Araçlar sekmesinden kapatılmış";
+        }
+
         SkyDiveAccessibilityService acc = SkyDiveAccessibilityService.getInstance();
         if (acc == null) {
-            return "Otomatik kontrol için Erişilebilirlik'ten 'SkyDive Ultra Ekran Zekası' servisini açın";
+            return "Otomatik kontrol için Erişilebilirlik'ten '17 Ekran Zekası & Otonom Kontrol' servisini açın";
         }
 
         float px1 = (step.x / 1000f) * screenWidth;
@@ -1414,9 +1478,9 @@ public class SkyDiveService extends Service {
     // ==================== GEMINI LIVE 1 PRO REAL-TIME STREAMING ====================
 
     private void startLiveSession() {
-        String apiKey = getApiKey();
+        String apiKey = AiOrchestrator.getEffectiveKey(this, "gemini");
         if (apiKey.isEmpty()) {
-            setReplyText("⚠️ Gemini API anahtarı eksik! Uygulamadan anahtarınızı kaydedin.");
+            setReplyText("ℹ️ Canlı çift yönlü WebSocket ses akışı Gemini Live anahtarı (AIza...) gerektirir.\n• NVIDIA NIM (nvapi-...) anahtarınızla sesli konuşmak için üstteki mod çipine dokunup 🧠 Ultra veya ⚡ Hızlı moduna geçin ve 🎙️ Konuş butonunu kullanın.");
             return;
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -1426,21 +1490,22 @@ public class SkyDiveService extends Service {
         stopLiveSession();
         liveActive = true;
         liveModelTranscript.setLength(0);
-        setStatus("🟡 Canlı bağlanıyor...", "🟡 Bağlanıyor");
-        setReplyText("Gemini Live 1 Pro bağlantısı kuruluyor...");
+        setStatus("🟡 17 Canlı bağlanıyor...", "🟡 17");
+        setReplyText("17 Canlı Ses Pro (Gemini Live 1) bağlantısı kuruluyor...");
         refreshModeUi();
 
         initAudioPlayback24k();
 
         String voice = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getString(CognitiveMemory.KEY_VOICE_NAME, "Fola");
-        String sysContext = CognitiveMemory.buildSystemContextBlock(this);
+        String sysContext = MasterPromptConstitution.CORE_CONSTITUTION_PROMPT + "\n"
+                + CognitiveMemory.buildSystemContextBlock(this);
 
         liveSession = new GeminiClient.LiveWsSession(apiKey, voice, sysContext, new GeminiClient.LiveListener() {
             @Override
             public void onConnected(String modelName) {
-                setStatus("🔴 Canlı (" + modelName + ")", "🔴 Canlı");
-                setReplyText("🔴 Gemini Live Pro aktif! Doğrudan konuşabilirsiniz — ekranınızı, UI ağacınızı ve Google Arama'yı gerçek zamanlı kullanıyorum.");
+                setStatus("🔴 17 Canlı (" + modelName + ")", "🔴 17");
+                setReplyText("🔴 17 Canlı Ses Pro aktif! Doğrudan konuşabilirsiniz — ekranınızı, UI ağacınızı ve Google Arama'yı gerçek zamanlı kullanıyorum.");
                 startMicAndScreenPump();
             }
 
@@ -1498,7 +1563,7 @@ public class SkyDiveService extends Service {
                 boolean wasActive = liveActive;
                 stopLiveSession();
                 if (wasActive) {
-                    setStatus("🟢 SkyDive Ultra", "🧠 SkyDive");
+                    setStatus("🟢 17 Hazır", "🟢 17");
                     setReplyText("Canlı oturum kapandı: " + reason);
                 }
             }
@@ -1709,7 +1774,7 @@ public class SkyDiveService extends Service {
     private void createNotifChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "SkyDive AI Ultra Asistan", NotificationManager.IMPORTANCE_LOW);
+                    CHANNEL_ID, "17 AI-First Asistan", NotificationManager.IMPORTANCE_LOW);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) nm.createNotificationChannel(ch);
         }
@@ -1731,7 +1796,7 @@ public class SkyDiveService extends Service {
 
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("SkyDive AI Ultra v2.0")
+                .setContentTitle("17 — AI-First Süper Zeka")
                 .setContentText(content)
                 .setContentIntent(pi)
                 .addAction(0, "Göster", showPi)

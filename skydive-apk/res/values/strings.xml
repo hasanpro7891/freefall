@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SkyDive AI</string>
-    <string name="acc_service_label">SkyDive Ekran Kontrolü</string>
-    <string name="acc_service_desc">SkyDive sesli asistanının isteğinizle ekrana dokunmasını, kaydırmasını ve yazı yazmasını sağlar.</string>
+    <string name="app_name">SkyDive AI Ultra</string>
+    <string name="acc_service_label">SkyDive Ultra Ekran Zekası &amp; Kontrolü</string>
+    <string name="acc_service_desc">SkyDive AI Ultra asistanının ekrandaki butonları, yazıları ve kutuları Set-of-Mark teknolojisiyle milimetrik tanımasını ve istediğiniz işlemleri hatasız yapmasını sağlar.</string>
 </resources>

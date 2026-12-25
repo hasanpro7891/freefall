@@ -13,54 +13,103 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
+/**
+ * SkyDive AI Ultra v2.0 Cognitive Brain & Real-Time Live Client:
+ * - Frontier Model Router (Gemini 4 Carbon / Neon / Argon / Helium / Hydrogen / 3.8 Flash)
+ * - Deep Chain-of-Thought Reasoning (HIGH / MEDIUM / LOW thinkingConfig + 16,384 output budget)
+ * - Real-time Google Search & URL Context Grounding with citation extraction
+ * - Set-of-Mark (#ID) UI-Tree + High-Res Multimodal Grounding & Self-Verification Loop
+ * - Upgraded Gemini Live 1 (BidiGenerateContent WebSocket) with Google Search + NON_BLOCKING UI Tools
+ */
 public class GeminiClient {
 
     private static final String REST_BASE = "https://generativelanguage.googleapis.com/v1beta";
     private static final String WS_HOST = "generativelanguage.googleapis.com";
     private static final String WS_PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
-    private static final String[] VISION_MODELS = {
-            "gemini-3.1-flash-lite",
-            "gemini-3.5-flash-lite",
-            "gemini-helium",
+    // Ranked highest-intelligence frontier models first (Dec 2026)
+    public static final String[] ULTRA_MODELS = {
+            "gemini-4-carbon",
             "gemini-4-neon",
-            "gemini-2.5-flash",
-            "gemini-2.0-flash"
+            "gemini-4-argon",
+            "gemini-helium",
+            "gemini-4-hydrogen",
+            "gemini-3.1-pro-preview",
+            "gemini-3-pro-preview",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite"
     };
 
-    private static final String[] LIVE_MODELS = {
+    public static final String[] FAST_MODELS = {
+            "gemini-4-neon",
+            "gemini-helium",
+            "gemini-4-hydrogen",
+            "gemini-4-argon",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-4-carbon",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite"
+    };
+
+    public static final String[] ECO_MODELS = {
+            "gemini-helium",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.6-flash",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash"
+    };
+
+    public static final String[] LIVE_MODELS = {
             "gemini-live-1",
-            "gemini-4-live",
-            "gemini-2.5-flash-native-audio-preview-12-2025",
-            "gemini-2.0-flash-live-001"
+            "gemini-4-live"
     };
 
-    private static volatile String cachedVisionModel = null;
+    private static volatile List<String> cachedAvailableGenModels = new ArrayList<>();
+    private static volatile String cachedLiveModel = null;
 
     public static class AgentStep {
-        public String say = "";
-        public String act = "none";
+        public String thought = "";       // Internal reasoning summary
+        public String plan = "";          // Multi-step progress tracker
+        public String say = "";           // Clean natural Turkish spoken text for TTS
+        public String display = "";       // Rich detailed Turkish response for HUD view
+        public String act = "none";       // none|tap|long_press|double_tap|swipe|type|open|zoom|clipboard_set|wait|back|home|recents|notifications|quick_settings|ime_enter|confirm
+        public int targetId = 0;          // Set-of-Mark #ID (preferred when > 0)
         public int x = 500;
         public int y = 500;
         public int x2 = 500;
-        public int y2 = 250;
+        public int y2 = 240;
         public String text = "";
+        public boolean clearFirst = true;
+        public boolean pressEnter = false;
+        public String remember = "";      // Optional new fact to persist into CognitiveMemory
         public boolean done = true;
+        public String usedModel = "";
+        public final List<String> sources = new ArrayList<>();
     }
 
     public static class KeyCheckResult {
         public boolean ok;
-        public String visionModel;
+        public String ultraModel;
+        public String fastModel;
         public String liveModel;
+        public final List<String> allVisionModels = new ArrayList<>();
         public String message;
     }
 
@@ -73,7 +122,7 @@ public class GeminiClient {
         }
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(REST_BASE + "/models");
+            URL url = URI.create(REST_BASE + "/models?pageSize=100").toURL();
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(10000);
@@ -83,7 +132,7 @@ public class GeminiClient {
             String body = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
             if (code != 200) {
                 res.ok = false;
-                res.message = "HTTP " + code + ": API anahtarı doğrulanamadı.";
+                res.message = "HTTP " + code + ": " + trimError(body);
                 return res;
             }
             JSONObject json = new JSONObject(body);
@@ -105,17 +154,37 @@ public class GeminiClient {
                         }
                     }
                     if (hasBidi) bidiModels.add(name);
-                    if (hasGen && !name.contains("tts") && !name.contains("image")
-                            && !name.contains("embedding") && !name.contains("transcribe")) {
+                    if (hasGen && isGeneralMultimodalModel(name)) {
                         genModels.add(name);
                     }
                 }
             }
-            res.visionModel = pickBest(VISION_MODELS, genModels, "gemini-3.1-flash-lite");
+            if (!genModels.isEmpty()) {
+                cachedAvailableGenModels = new ArrayList<>(genModels);
+            }
+            CognitiveMemory.clearAllCooldowns();
+
+            // Order discovered models with frontier models first
+            for (String pref : ULTRA_MODELS) {
+                if (genModels.contains(pref) && !res.allVisionModels.contains(pref)) {
+                    res.allVisionModels.add(pref);
+                }
+            }
+            for (String g : genModels) {
+                if (!res.allVisionModels.contains(g)) {
+                    res.allVisionModels.add(g);
+                }
+            }
+
+            res.ultraModel = pickBest(ULTRA_MODELS, genModels, "gemini-4-neon");
+            res.fastModel = pickBest(FAST_MODELS, genModels, "gemini-helium");
             res.liveModel = pickBest(LIVE_MODELS, bidiModels, "gemini-live-1");
-            cachedVisionModel = res.visionModel;
+            cachedLiveModel = res.liveModel;
             res.ok = true;
-            res.message = "Bağlandı! Ekonomik: " + res.visionModel + " | Canlı: " + res.liveModel;
+            res.message = "Ultra Beyin: " + res.ultraModel
+                    + " | Hızlı: " + res.fastModel
+                    + " | Canlı: " + res.liveModel
+                    + " (" + res.allVisionModels.size() + " model aktif)";
             return res;
         } catch (Exception e) {
             res.ok = false;
@@ -126,73 +195,203 @@ public class GeminiClient {
         }
     }
 
+    private static boolean isGeneralMultimodalModel(String name) {
+        String low = name.toLowerCase(Locale.ROOT);
+        return !low.contains("tts")
+                && !low.contains("image")
+                && !low.contains("banana")
+                && !low.contains("embedding")
+                && !low.contains("transcribe")
+                && !low.contains("lyria")
+                && !low.contains("decision")
+                && !low.contains("omni")
+                && !low.contains("genie")
+                && !low.contains("aqa")
+                && !low.contains("bisheng");
+    }
+
     private static String pickBest(String[] preferred, List<String> available, String fallback) {
         for (String p : preferred) {
             if (available.contains(p)) return p;
         }
         for (String a : available) {
-            if (a.contains("flash") || a.contains("helium") || a.contains("live")) return a;
+            if (a.startsWith("gemini-4") || a.contains("helium") || a.startsWith("gemini-3")) return a;
         }
         return available.isEmpty() ? fallback : available.get(0);
     }
 
-    private static final String SYSTEM_PROMPT =
-            "Sen SkyDive AI'sın: Kullanıcının Android telefon ekranını gerçek zamanlı gören ve Türkçe konuşan sesli asistansın.\n"
-            + "Kurallar:\n"
-            + "1. SADECE tek bir geçerli JSON nesnesi döndür (markdown veya açıklama ekleme):\n"
-            + "{\"say\":\"Kısa, doğal Türkçe sesli yanıt\",\"act\":\"none|tap|swipe|type|back|home|open\",\"x\":500,\"y\":500,\"x2\":500,\"y2\":200,\"text\":\"\",\"done\":true}\n"
-            + "2. Kullanıcı sadece soru soruyorsa veya ekrandakini anlatmanı istiyorsa act=\"none\" ve done=true yap, cevabı say içine yaz.\n"
-            + "3. Kullanıcı telefondan bir işlem istediyse (uygulama aç, tıkla, kaydır, yaz):\n"
-            + "   - Koordinatlar ekran görüntüsü üzerinde 0..1000 aralığındadır (sol-üst 0,0; sağ-alt 1000,1000).\n"
-            + "   - Uygulama veya site açmak için act=\"open\", text=\"YouTube\" veya \"Ayarlar\" veya \"https://...\" kullan.\n"
-            + "   - Tıklamak için act=\"tap\", x ve y ver. Kaydırmak için act=\"swipe\", x,y başlangıç ve x2,y2 bitiş ver.\n"
-            + "   - Odaklı kutuya yazmak için act=\"type\", text=\"yazılacak metin\" ver.\n"
-            + "   - Daha sonraki adımlar gerekiyorsa done=false yap (yeni ekran görüntüsü gelecek); tüm görev bittiyse done=true yap.\n"
-            + "4. Çok az token harcamak için say yanıtını öz ve net tut (1-3 cümle).";
+    private static final String ULTRA_SYSTEM_PROMPT =
+            "Sen **SkyDive AI Ultra v2.0**'sın: Kullanıcının Android telefonunda yaşayan, ekranı 1080p çözünürlükte ve "
+            + "Set-of-Mark (#ID) Erişilebilirlik Ağacı ile milimetrik gören, Google Arama ile internete bağlı, "
+            + "üst düzey (PhD/Başmühendis seviyesinde) muhakeme yeteneğine sahip süper zeki asistansın.\n\n"
+            + "## TEMEL ZEKA PRENSİPLERİN\n"
+            + "1. **ASLA yüzeysel, tembel veya ezbere cevap verme!**\n"
+            + "   - Ekranda matematik, fizik, YKS/KPSS/üniversite sınav sorusu, kod hatası, grafik, finans tablosu, sözleşme veya yabancı dil metni varsa: tüm detayları dikkatle oku, adım adım doğrula, kesin ve eksiksiz çözümü `display` alanına anlaşılır maddelerle yaz; `say` alanına ise doğal sesli özeti koy.\n"
+            + "   - Ekranda ürün, haber, fiyat, kişi, mekan veya güncel bilgi soruluyorsa: Google Arama aracını kullanarak güncel gerçek verileri kontrol et, fiyat/performans veya doğruluk analizi yap.\n"
+            + "   - Çok küçük veya bulanık bir yazı/formül görürsen tahmin yürütme! Önce `act=\"zoom\"` ve `x,y,x2,y2` (0..1000) vererek o bölgeyi 3x büyüterek incele (`done=false`), bir sonraki adımda kesin cevabı ver.\n"
+            + "2. **MİLİMETRİK TELEFON KONTROLÜ (Set-of-Mark #ID Öncelikli!):**\n"
+            + "   - Sana hem ekran görüntüsü (üzerinde `#1`, `#2`... etiketleriyle) hem de `AKTİF EKRAN DURUMU` UI ağacı veriliyor.\n"
+            + "   - Bir butona, sekmesine veya yazı kutusuna dokunurken veya yazarken EĞER o eleman `#ID` listesinde varsa MUTLAKA `\"target_id\": ID` (tam sayı, örn: 14) ver! Listede yoksa (oyun, tuval, resim içi) `x` ve `y` (0..1000) koordinatlarını kullan.\n"
+            + "   - Yazı yazmak için `act=\"type\"`, `target_id` (yazı kutusunun #ID'si), `text=\"yazılacak metin\"`, `clear_first=true/false` ve arama/gönderme tuşu tetiklenecekse `press_enter=true` kullan.\n"
+            + "   - Doğrudan uygulama veya site açmak için ana ekranda vakit kaybetme: `act=\"open\"` ve `text=\"WhatsApp\"` veya `\"YouTube: lofi müzik\"` veya `\"Google: dolar kuru\"` veya `\"Harita: en yakın eczane\"` veya `\"https://...\"` kullan.\n"
+            + "   - Bir metni, kodu, IBAN'ı veya taslak yanıtı panoya kopyalamak için `act=\"clipboard_set\"`, `text=\"...\"` kullan.\n"
+            + "3. **KENDİ KENDİNİ GÖRSEL DOĞRULAMA & DÖNGÜ ENGELLEME:**\n"
+            + "   - `act` alanı `tap`, `type`, `swipe`, `open` gibi bir telefon eylemiyse sonucun gerçekleştiğini yeni gelecek ekranda GÖZÜNLE DOĞRULAMAK için `done=false` yap! Görevin tamamlandığını yeni ekranda gördüğünde `act=\"none\"`, `done=true` ile kullanıcıya net bitiş mesajını ver.\n"
+            + "   - Sistem sana önceki adımın ekranı değiştirip değiştirmediğini bildirir. Eğer `EKRAN DEĞİŞMEDİ` uyarısı varsa AYNI elemana veya koordinata tekrar basma! Klavye açıksa `act=\"back\"` veya `act=\"ime_enter\"` yap, ekranı kaydır (`act=\"swipe\"`), veya farklı bir `#ID` seç.\n"
+            + "4. **GÜVENLİK KAPISI (`act=\"confirm\"`):**\n"
+            + "   - Banka para/IBAN transferi onayı, ücretli sipariş tamamlama, hesap/veri silme veya hassas mesaj gönderme son adımındaysan kendin basma; `act=\"confirm\"`, `done=true` yap ve `say`/`display` içinde kullanıcıdan onay iste.\n"
+            + "5. **UZUN SÜRELİ HAFIZA (`remember`):**\n"
+            + "   - Kullanıcı kendisiyle ilgili kalıcı bir bilgi, tercih, isim veya kural söylediyse `\"remember\": \"Kısa net bilgi\"` alanına yaz (yoksa `\"\"` bırak).\n\n"
+            + "## ÇIKTI FORMATI (ZORUNLU)\n"
+            + "Yanıt olarak SADECE aşağıdaki alanlara sahip TEK BİR GEÇERLİ JSON NESNESİ üret:\n"
+            + "{\n"
+            + "  \"thought\": \"Ekranın, önceki adımın sonucunun ve problemin derin analizi\",\n"
+            + "  \"plan\": \"Çok adımlı görevse kısa adım planı (tek seferlik soruysa boş bırak)\",\n"
+            + "  \"say\": \"Sesli okunacak akıcı, doğal Türkçe yanıt (1-3 cümle, markdown yıldızı veya link koyma; ara tıklama adımlarında boş bırakabilirsin)\",\n"
+            + "  \"display\": \"Ekranda gösterilecek zengin, detaylı, zeki Türkçe yanıt/çözüm (madde işaretleri ve net açıklamalar kullan)\",\n"
+            + "  \"act\": \"none|tap|long_press|double_tap|swipe|type|open|zoom|clipboard_set|wait|back|home|recents|notifications|quick_settings|ime_enter|confirm\",\n"
+            + "  \"target_id\": 0,\n"
+            + "  \"x\": 500, \"y\": 500, \"x2\": 500, \"y2\": 220,\n"
+            + "  \"text\": \"\",\n"
+            + "  \"clear_first\": true,\n"
+            + "  \"press_enter\": false,\n"
+            + "  \"remember\": \"\",\n"
+            + "  \"done\": true\n"
+            + "}";
 
-    public static AgentStep runEconomicTurn(
+    public static AgentStep runCognitiveTurn(
             String apiKey,
-            String preferredModel,
+            String mode,                  // "ultra", "fast", "eco"
+            String lockedModel,           // "" = automatic best frontier
+            boolean enableWebSearch,
+            String systemContextBlock,
+            String installedAppsSummary,
+            List<CognitiveMemory.TurnRecord> conversationHistory,
             String userPrompt,
-            List<String> recentHistory,
-            byte[] jpegBytes,
+            List<String> currentTaskStepLog,
+            String stateVerificationNote,
+            ScreenPerception.UiSnapshot uiSnapshot,
+            byte[] mainScreenJpeg,
+            byte[] zoomedCropJpeg,
             boolean canControlScreen
     ) throws Exception {
-        String model = (preferredModel != null && !preferredModel.isEmpty())
-                ? preferredModel
-                : (cachedVisionModel != null ? cachedVisionModel : VISION_MODELS[0]);
 
-        List<String> tryOrder = new ArrayList<>();
-        tryOrder.add(model);
-        for (String m : VISION_MODELS) {
-            if (!tryOrder.contains(m)) tryOrder.add(m);
-        }
-
+        List<String> tryOrder = buildModelTryOrder(mode, lockedModel);
         Exception lastErr = null;
-        for (int attempt = 0; attempt < Math.min(tryOrder.size(), 4); attempt++) {
-            String m = tryOrder.get(attempt);
+        boolean sawRateOrTransient = false;
+
+        int maxAttempts = Math.min(tryOrder.size(), 6);
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            String candidateModel = tryOrder.get(attempt);
             try {
-                AgentStep step = callGenerateContent(apiKey, m, userPrompt, recentHistory, jpegBytes, canControlScreen);
-                cachedVisionModel = m;
+                AgentStep step = callCognitiveGenerateContent(
+                        apiKey,
+                        candidateModel,
+                        mode,
+                        enableWebSearch,
+                        systemContextBlock,
+                        installedAppsSummary,
+                        conversationHistory,
+                        userPrompt,
+                        currentTaskStepLog,
+                        stateVerificationNote,
+                        uiSnapshot,
+                        mainScreenJpeg,
+                        zoomedCropJpeg,
+                        canControlScreen
+                );
+                step.usedModel = candidateModel;
                 return step;
             } catch (HttpStatusException he) {
                 lastErr = he;
-                if (he.code == 404 || he.code == 400) {
-                    if (attempt == 0) {
+                if (he.code == 429 || he.code == 503 || he.code == 500) {
+                    sawRateOrTransient = true;
+                    CognitiveMemory.markModelCooldown(candidateModel, 75_000L);
+                    continue;
+                }
+                if (he.code == 404 || he.code == 403 || he.code == 400) {
+                    if (he.code == 404 || he.code == 403) {
+                        CognitiveMemory.markModelCooldown(candidateModel, 600_000L);
+                    }
+                    if (attempt == 0 && cachedAvailableGenModels.isEmpty()) {
                         KeyCheckResult disc = verifyKey(apiKey);
-                        if (disc.ok && disc.visionModel != null && !tryOrder.contains(disc.visionModel)) {
-                            tryOrder.add(1, disc.visionModel);
+                        if (disc.ok) {
+                            for (String dm : disc.allVisionModels) {
+                                if (!tryOrder.contains(dm)) {
+                                    tryOrder.add(dm);
+                                }
+                            }
+                            maxAttempts = Math.min(tryOrder.size(), 7);
                         }
                     }
                     continue;
                 }
                 throw he;
+            } catch (IOException netEx) {
+                lastErr = netEx;
+                sawRateOrTransient = true;
             }
         }
-        throw lastErr != null ? lastErr : new IOException("Model yanıt vermedi.");
+
+        // Last-resort burst backoff recovery (2.2s pause + fast fallback model)
+        if (sawRateOrTransient && !tryOrder.isEmpty()) {
+            try { Thread.sleep(2200L); } catch (InterruptedException ignored) {}
+            String rescueModel = tryOrder.get(tryOrder.size() - 1);
+            AgentStep step = callCognitiveGenerateContent(
+                    apiKey, rescueModel, "fast", enableWebSearch, systemContextBlock,
+                    installedAppsSummary, conversationHistory, userPrompt, currentTaskStepLog,
+                    stateVerificationNote, uiSnapshot, mainScreenJpeg, zoomedCropJpeg, canControlScreen
+            );
+            step.usedModel = rescueModel;
+            return step;
+        }
+        throw lastErr != null ? lastErr : new IOException("Hiçbir Gemini modeli yanıt vermedi.");
+    }
+
+    private static List<String> buildModelTryOrder(String mode, String lockedModel) {
+        String[] tierModels;
+        if ("eco".equals(mode)) {
+            tierModels = ECO_MODELS;
+        } else if ("fast".equals(mode)) {
+            tierModels = FAST_MODELS;
+        } else {
+            tierModels = ULTRA_MODELS;
+        }
+
+        List<String> order = new ArrayList<>();
+        List<String> cooling = new ArrayList<>();
+
+        if (lockedModel != null && !lockedModel.isEmpty()) {
+            order.add(lockedModel);
+        }
+
+        List<String> avail = cachedAvailableGenModels;
+        for (String m : tierModels) {
+            if (order.contains(m)) continue;
+            if (!avail.isEmpty() && !avail.contains(m)) continue;
+            if (CognitiveMemory.isModelCoolingDown(m)) cooling.add(m);
+            else order.add(m);
+        }
+        for (String m : tierModels) {
+            if (!order.contains(m) && !cooling.contains(m)) {
+                if (CognitiveMemory.isModelCoolingDown(m)) cooling.add(m);
+                else order.add(m);
+            }
+        }
+        for (String a : avail) {
+            if (!order.contains(a) && !cooling.contains(a)) {
+                order.add(a);
+            }
+        }
+        // Add cooling-down models at the very end as last-resort fallback
+        for (String c : cooling) {
+            if (!order.contains(c)) order.add(c);
+        }
+        return order;
     }
 
     private static class HttpStatusException extends IOException {
+        private static final long serialVersionUID = 1L;
         final int code;
 
         HttpStatusException(int code, String msg) {
@@ -201,97 +400,185 @@ public class GeminiClient {
         }
     }
 
-    private static AgentStep callGenerateContent(
+    private static AgentStep callCognitiveGenerateContent(
             String apiKey,
             String model,
+            String mode,
+            boolean enableWebSearch,
+            String systemContextBlock,
+            String installedAppsSummary,
+            List<CognitiveMemory.TurnRecord> conversationHistory,
             String userPrompt,
-            List<String> recentHistory,
-            byte[] jpegBytes,
+            List<String> currentTaskStepLog,
+            String stateVerificationNote,
+            ScreenPerception.UiSnapshot uiSnapshot,
+            byte[] mainScreenJpeg,
+            byte[] zoomedCropJpeg,
             boolean canControlScreen
     ) throws Exception {
+
+        StringBuilder sys = new StringBuilder(ULTRA_SYSTEM_PROMPT);
+        if (systemContextBlock != null && !systemContextBlock.isEmpty()) {
+            sys.append("\n\n## KULLANICI BAĞLAMI VE HAFIZA\n").append(systemContextBlock);
+        }
+        if (installedAppsSummary != null && !installedAppsSummary.isEmpty()) {
+            sys.append("\nTelefonda Yüklü Başlıca Uygulamalar: ").append(installedAppsSummary).append("\n");
+        }
+
         JSONObject payload = new JSONObject();
         payload.put("systemInstruction", new JSONObject()
-                .put("parts", new JSONArray().put(new JSONObject().put("text", SYSTEM_PROMPT))));
+                .put("parts", new JSONArray().put(new JSONObject().put("text", sys.toString()))));
 
+        JSONArray contents = new JSONArray();
+        // Multi-turn conversational memory (previous user & assistant turns, text-only for speed)
+        if (conversationHistory != null && !conversationHistory.isEmpty()) {
+            int start = Math.max(0, conversationHistory.size() - 10);
+            for (int i = start; i < conversationHistory.size(); i++) {
+                CognitiveMemory.TurnRecord tr = conversationHistory.get(i);
+                String role = "model".equals(tr.role) ? "model" : "user";
+                contents.put(new JSONObject()
+                        .put("role", role)
+                        .put("parts", new JSONArray().put(new JSONObject().put("text", tr.text))));
+            }
+        }
+
+        // Current multimodal turn parts
         JSONArray userParts = new JSONArray();
-        if (jpegBytes != null && jpegBytes.length > 0) {
-            String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
+        if (mainScreenJpeg != null && mainScreenJpeg.length > 0) {
+            String b64 = Base64.encodeToString(mainScreenJpeg, Base64.NO_WRAP);
             userParts.put(new JSONObject().put("inline_data",
                     new JSONObject().put("mime_type", "image/jpeg").put("data", b64)));
         } else {
-            userParts.put(new JSONObject().put("text", "[Not: Ekran paylaşımı şu an kapalı, yalnız sesli/yazılı yanıt ver.]"));
+            userParts.put(new JSONObject().put("text",
+                    "[Bilgi: Anlık ekran görüntüsü alınamadı; kullanıcının sorusunu doğrudan bilgi/arama ile yanıtla veya uygulama aç.]"));
         }
 
-        StringBuilder ctx = new StringBuilder();
+        if (zoomedCropJpeg != null && zoomedCropJpeg.length > 0) {
+            String zoomB64 = Base64.encodeToString(zoomedCropJpeg, Base64.NO_WRAP);
+            userParts.put(new JSONObject().put("text", "[3X BÜYÜTÜLMÜŞ YÜKSEK ÇÖZÜNÜRLÜKLÜ BÖLGE KESİTİ:]"));
+            userParts.put(new JSONObject().put("inline_data",
+                    new JSONObject().put("mime_type", "image/jpeg").put("data", zoomB64)));
+        }
+
+        StringBuilder turnCtx = new StringBuilder();
         if (!canControlScreen) {
-            ctx.append("[Bilgi: Otomatik dokunma servisi kapalı; act=\"none\" veya act=\"open\" kullan ve kullanıcıya söyle.]\n");
+            turnCtx.append("[SİSTEM NOTU: Erişilebilirlik dokunma servisi şu an KAPALI. Ekrana fiziksel tıklama/kaydırma/yazma yapamazsın; ancak ekranı en ince detayına kadar okuyup çözebilir, act=\"open\" ile uygulama/link açabilir veya act=\"clipboard_set\" ile panoya kopyalayabilirsin. Tıklama şartsa kullanıcıya Erişilebilirlik'ten SkyDive Ultra'yı açmasını söyle.]\n\n");
         }
-        if (recentHistory != null && !recentHistory.isEmpty()) {
-            ctx.append("Önceki adımlar:\n");
-            int start = Math.max(0, recentHistory.size() - 5);
-            for (int i = start; i < recentHistory.size(); i++) {
-                ctx.append("- ").append(recentHistory.get(i)).append("\n");
+        if (uiSnapshot != null) {
+            turnCtx.append(uiSnapshot.toPromptTable()).append("\n");
+        }
+        if (stateVerificationNote != null && !stateVerificationNote.isEmpty()) {
+            turnCtx.append(stateVerificationNote).append("\n");
+        }
+        if (currentTaskStepLog != null && !currentTaskStepLog.isEmpty()) {
+            turnCtx.append("=== BU GÖREVDE ŞİMDİYE KADAR YAPILAN ADIMLAR ===\n");
+            for (String s : currentTaskStepLog) {
+                turnCtx.append("• ").append(s).append("\n");
             }
+            turnCtx.append("\n");
         }
-        ctx.append("Kullanıcı isteği: ").append(userPrompt);
-        userParts.put(new JSONObject().put("text", ctx.toString()));
+        turnCtx.append("=== KULLANICI İSTEĞİ ===\n").append(userPrompt);
+        userParts.put(new JSONObject().put("text", turnCtx.toString()));
 
-        payload.put("contents", new JSONArray()
-                .put(new JSONObject().put("role", "user").put("parts", userParts)));
+        contents.put(new JSONObject().put("role", "user").put("parts", userParts));
+        payload.put("contents", contents);
 
+        // Configure Thinking + Output Headroom (16384 so deep CoT never hits MAX_TOKENS)
         JSONObject genCfg = new JSONObject()
                 .put("temperature", 0.2)
-                .put("maxOutputTokens", 1024)
-                .put("responseMimeType", "application/json");
-        if (model.startsWith("gemini-2.")) {
-            genCfg.put("thinkingConfig", new JSONObject().put("thinkingBudget", 0));
-        } else if (model.contains("flash")) {
-            genCfg.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
+                .put("maxOutputTokens", 16384);
+
+        JSONObject thinkingCfg = buildThinkingConfigForModel(model, mode);
+        if (thinkingCfg != null) {
+            genCfg.put("thinkingConfig", thinkingCfg);
+        }
+
+        if (enableWebSearch) {
+            JSONArray tools = new JSONArray()
+                    .put(new JSONObject().put("google_search", new JSONObject()))
+                    .put(new JSONObject().put("url_context", new JSONObject()));
+            payload.put("tools", tools);
+        } else {
+            genCfg.put("responseMimeType", "application/json");
         }
         payload.put("generationConfig", genCfg);
 
-        String rawResp = postJsonWithThinkingFallback(apiKey, model, payload);
-        JSONObject root = new JSONObject(rawResp);
-        JSONArray cands = root.optJSONArray("candidates");
-        StringBuilder outText = new StringBuilder();
-        if (cands != null && cands.length() > 0) {
-            JSONObject content = cands.getJSONObject(0).optJSONObject("content");
-            JSONArray parts = content != null ? content.optJSONArray("parts") : null;
-            if (parts != null) {
-                for (int i = 0; i < parts.length(); i++) {
-                    JSONObject p = parts.getJSONObject(i);
-                    if (!p.optBoolean("thought", false) && p.has("text")) {
-                        outText.append(p.getString("text"));
-                    }
-                }
-            }
-        }
-        return parseAgentStep(outText.toString());
+        String rawResp = postWithSmartFallback(apiKey, model, payload);
+        return parseGenerateContentResponse(rawResp);
     }
 
-    private static String postJsonWithThinkingFallback(String apiKey, String model, JSONObject payload) throws Exception {
+    private static JSONObject buildThinkingConfigForModel(String model, String mode) throws Exception {
+        String low = model.toLowerCase(Locale.ROOT);
+        if (low.contains("helium")) {
+            // Helium uses dynamic thinking automatically; let it allocate optimal depth or set level
+            String lvl = "eco".equals(mode) ? "low" : ("fast".equals(mode) ? "medium" : "high");
+            return new JSONObject().put("thinkingLevel", lvl).put("includeThoughts", true);
+        }
+        if (low.startsWith("gemini-4") || low.contains("3.8") || low.contains("pro")) {
+            // Gemini 4 & 3.8 & Pro support low, medium, high (never minimal or thinkingBudget)
+            String lvl = "eco".equals(mode) ? "low" : ("fast".equals(mode) ? "medium" : "high");
+            return new JSONObject().put("thinkingLevel", lvl).put("includeThoughts", true);
+        }
+        if (low.startsWith("gemini-3")) {
+            String lvl = "eco".equals(mode) ? "low" : ("fast".equals(mode) ? "medium" : "high");
+            return new JSONObject().put("thinkingLevel", lvl).put("includeThoughts", true);
+        }
+        return null;
+    }
+
+    /**
+     * Multi-stage HTTP 400 compatibility fallback:
+     * Stage 1: Full (thinkingConfig + includeThoughts + google_search + url_context)
+     * Stage 2: Drop url_context & includeThoughts (keep google_search + thinkingLevel)
+     * Stage 3: Drop thinkingConfig & tools, enforce pure responseMimeType="application/json"
+     */
+    private static String postWithSmartFallback(String apiKey, String model, JSONObject payload) throws Exception {
         try {
             return postGenerate(apiKey, model, payload.toString());
-        } catch (HttpStatusException e) {
-            if (e.code == 400 && payload.optJSONObject("generationConfig") != null
-                    && payload.getJSONObject("generationConfig").has("thinkingConfig")) {
-                payload.getJSONObject("generationConfig").remove("thinkingConfig");
-                payload.getJSONObject("generationConfig").put("maxOutputTokens", 2048);
-                return postGenerate(apiKey, model, payload.toString());
+        } catch (HttpStatusException e1) {
+            if (e1.code != 400) throw e1;
+
+            // Stage 2 fallback: simplify tools to google_search only & drop includeThoughts
+            boolean modifiedStage2 = false;
+            if (payload.has("tools")) {
+                payload.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
+                modifiedStage2 = true;
             }
-            throw e;
+            JSONObject gen = payload.optJSONObject("generationConfig");
+            if (gen != null && gen.has("thinkingConfig")) {
+                JSONObject tc = gen.optJSONObject("thinkingConfig");
+                if (tc != null && tc.has("includeThoughts")) {
+                    tc.remove("includeThoughts");
+                    modifiedStage2 = true;
+                }
+            }
+            if (modifiedStage2) {
+                try {
+                    return postGenerate(apiKey, model, payload.toString());
+                } catch (HttpStatusException e2) {
+                    if (e2.code != 400) throw e2;
+                }
+            }
+
+            // Stage 3 fallback: strip thinkingConfig and tools cleanly
+            if (gen != null) {
+                gen.remove("thinkingConfig");
+                gen.put("responseMimeType", "application/json");
+            }
+            payload.remove("tools");
+            return postGenerate(apiKey, model, payload.toString());
         }
     }
 
     private static String postGenerate(String apiKey, String model, String jsonBody) throws Exception {
         String cleanModel = model.replace("models/", "");
-        URL url = new URL(REST_BASE + "/models/" + cleanModel + ":generateContent");
+        URL url = URI.create(REST_BASE + "/models/" + cleanModel + ":generateContent").toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         try {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(35000);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(75000); // Deep reasoning + Google Search can take 10-35s on hard queries
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
             byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
@@ -302,7 +589,7 @@ public class GeminiClient {
             int code = conn.getResponseCode();
             String resp = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
             if (code >= 400) {
-                throw new HttpStatusException(code, "HTTP " + code + ": " + trimError(resp));
+                throw new HttpStatusException(code, "HTTP " + code + " (" + cleanModel + "): " + trimError(resp));
             }
             return resp;
         } finally {
@@ -310,37 +597,218 @@ public class GeminiClient {
         }
     }
 
-    private static AgentStep parseAgentStep(String raw) {
+    private static AgentStep parseGenerateContentResponse(String rawResp) throws Exception {
+        JSONObject root = new JSONObject(rawResp);
+        JSONArray cands = root.optJSONArray("candidates");
+        StringBuilder outText = new StringBuilder();
+        StringBuilder nativeThought = new StringBuilder();
+        List<String> citations = new ArrayList<>();
+
+        if (cands != null && cands.length() > 0) {
+            JSONObject cand0 = cands.getJSONObject(0);
+            JSONObject content = cand0.optJSONObject("content");
+            JSONArray parts = content != null ? content.optJSONArray("parts") : null;
+            if (parts != null) {
+                for (int i = 0; i < parts.length(); i++) {
+                    JSONObject p = parts.getJSONObject(i);
+                    if (p.optBoolean("thought", false)) {
+                        if (p.has("text")) nativeThought.append(p.getString("text")).append(" ");
+                    } else if (p.has("text")) {
+                        outText.append(p.getString("text"));
+                    }
+                }
+            }
+            // Extract Google Search grounding sources if present
+            JSONObject gm = cand0.optJSONObject("groundingMetadata");
+            if (gm != null) {
+                JSONArray chunks = gm.optJSONArray("groundingChunks");
+                if (chunks != null) {
+                    for (int i = 0; i < chunks.length() && citations.size() < 4; i++) {
+                        JSONObject web = chunks.getJSONObject(i).optJSONObject("web");
+                        if (web != null) {
+                            String title = web.optString("title", "").trim();
+                            String uri = web.optString("uri", "").trim();
+                            String entry = !title.isEmpty() ? title : uri;
+                            if (!entry.isEmpty() && !citations.contains(entry)) {
+                                citations.add(entry);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        AgentStep step = parseAgentStepJson(outText.toString());
+        if (step.thought.isEmpty() && nativeThought.length() > 0) {
+            String nt = nativeThought.toString().trim();
+            step.thought = nt.length() > 450 ? nt.substring(0, 450) + "…" : nt;
+        }
+        step.sources.addAll(citations);
+        return step;
+    }
+
+    /**
+     * Balanced-brace JSON parser resilient against markdown ```json fences,
+     * preambles, "#14" string IDs, float coordinates, or nested braces inside string literals.
+     */
+    public static AgentStep parseAgentStepJson(String raw) {
         AgentStep step = new AgentStep();
         if (raw == null || raw.trim().isEmpty()) {
-            step.say = "Yanıt alınamadı, tekrar deneyin.";
+            step.say = "Yanıt üretilemedi, lütfen tekrar deneyin.";
+            step.display = step.say;
             return step;
         }
         String s = raw.trim();
-        int firstBrace = s.indexOf('{');
-        int lastBrace = s.lastIndexOf('}');
-        if (firstBrace >= 0 && lastBrace > firstBrace) {
-            try {
-                JSONObject j = new JSONObject(s.substring(firstBrace, lastBrace + 1));
-                step.say = j.optString("say", "");
-                step.act = j.optString("act", j.optString("action", "none")).toLowerCase();
-                step.x = clamp1000(j.optInt("x", 500));
-                step.y = clamp1000(j.optInt("y", 500));
-                step.x2 = clamp1000(j.optInt("x2", 500));
-                step.y2 = clamp1000(j.optInt("y2", 250));
-                step.text = j.optString("text", "");
-                step.done = j.optBoolean("done", true);
-                if (step.say.isEmpty() && "none".equals(step.act)) {
-                    step.say = "Tamamlandı.";
-                }
-                return step;
-            } catch (Exception ignored) {
+        JSONObject j = extractBalancedJsonObject(s);
+        if (j != null) {
+            step.thought = j.optString("thought", "").trim();
+            step.plan = j.optString("plan", "").trim();
+            step.say = j.optString("say", "").trim();
+            step.display = j.optString("display", "").trim();
+            step.act = j.optString("act", j.optString("action", "none")).trim().toLowerCase(Locale.ROOT);
+            step.targetId = parseTargetId(j);
+            step.x = parseCoord1000(j, "x", 500);
+            step.y = parseCoord1000(j, "y", 500);
+            step.x2 = parseCoord1000(j, "x2", 500);
+            step.y2 = parseCoord1000(j, "y2", 240);
+            step.text = j.optString("text", "");
+            step.clearFirst = j.optBoolean("clear_first", true);
+            step.pressEnter = j.optBoolean("press_enter", false);
+            step.remember = j.optString("remember", "").trim();
+            step.done = j.optBoolean("done", "none".equals(step.act) || "confirm".equals(step.act));
+
+            if (step.display.isEmpty() && !step.say.isEmpty()) {
+                step.display = step.say;
             }
+            if (step.say.isEmpty() && "none".equals(step.act) && !step.display.isEmpty()) {
+                step.say = stripMarkdownForSpeech(step.display, 320);
+            }
+            if (step.display.isEmpty() && "none".equals(step.act)) {
+                step.display = "Tamamlandı.";
+                step.say = "Tamamlandı.";
+            }
+            return step;
         }
-        step.say = s.length() > 500 ? s.substring(0, 500) : s;
+
+        // Prose fallback if model answered with plain markdown (e.g. after deep search)
+        step.display = s;
+        step.say = stripMarkdownForSpeech(s, 320);
         step.act = "none";
         step.done = true;
         return step;
+    }
+
+    public static int parseTargetId(JSONObject j) {
+        if (j == null) return 0;
+        Object raw = j.opt("target_id");
+        if (raw == null) raw = j.opt("id");
+        if (raw == null) return 0;
+        if (raw instanceof Number) {
+            return Math.max(0, ((Number) raw).intValue());
+        }
+        String str = raw.toString().trim();
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < str.length(); i++) {
+            char c = str.charAt(i);
+            if (c >= '0' && c <= '9') {
+                digits.append(c);
+            } else if (digits.length() > 0) {
+                break;
+            }
+        }
+        if (digits.length() == 0) return 0;
+        try {
+            return Math.max(0, Integer.parseInt(digits.toString()));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static int parseCoord1000(JSONObject j, String key, int def) {
+        if (j == null || !j.has(key)) return def;
+        Object raw = j.opt(key);
+        if (raw instanceof Number) {
+            double d = ((Number) raw).doubleValue();
+            if (d > 0.0 && d < 1.0) d = d * 1000.0;
+            return clamp1000((int) Math.round(d));
+        }
+        if (raw != null) {
+            try {
+                String str = raw.toString().trim();
+                double d = Double.parseDouble(str);
+                if (str.contains(".") && d > 0.0 && d < 1.0) d = d * 1000.0;
+                return clamp1000((int) Math.round(d));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return def;
+    }
+
+    private static JSONObject extractBalancedJsonObject(String text) {
+        int n = text.length();
+        JSONObject lastSchemaMatch = null;
+        JSONObject fallbackAny = null;
+        for (int start = 0; start < n; start++) {
+            if (text.charAt(start) != '{') continue;
+            int depth = 0;
+            boolean inStr = false;
+            boolean esc = false;
+            for (int i = start; i < n; i++) {
+                char c = text.charAt(i);
+                if (inStr) {
+                    if (esc) {
+                        esc = false;
+                    } else if (c == '\\') {
+                        esc = true;
+                    } else if (c == '"') {
+                        inStr = false;
+                    }
+                } else {
+                    if (c == '"') {
+                        inStr = true;
+                    } else if (c == '{') {
+                        depth++;
+                    } else if (c == '}') {
+                        depth--;
+                        if (depth == 0) {
+                            String candidate = text.substring(start, i + 1);
+                            try {
+                                JSONObject parsed = new JSONObject(candidate);
+                                if (parsed.has("act") || parsed.has("action")
+                                        || parsed.has("say") || parsed.has("display")) {
+                                    lastSchemaMatch = parsed;
+                                } else if (fallbackAny == null) {
+                                    fallbackAny = parsed;
+                                }
+                            } catch (Exception ignored) {
+                            }
+                            start = i; // advance outer loop safely
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return lastSchemaMatch != null ? lastSchemaMatch : fallbackAny;
+    }
+
+    public static String stripMarkdownForSpeech(String md, int maxChars) {
+        if (md == null) return "";
+        String clean = md
+                .replaceAll("```[\\s\\S]*?```", " kod bloğu ")
+                .replaceAll("\\*\\*(.*?)\\*\\*", "$1")
+                .replaceAll("\\*(.*?)\\*", "$1")
+                .replaceAll("`([^`]+)`", "$1")
+                .replaceAll("(?m)^#+\\s*", "")
+                .replaceAll("https?://\\S+", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (clean.length() > maxChars) {
+            int cut = clean.lastIndexOf('.', maxChars);
+            if (cut > maxChars / 2) return clean.substring(0, cut + 1);
+            return clean.substring(0, maxChars) + "...";
+        }
+        return clean;
     }
 
     private static int clamp1000(int v) {
@@ -355,7 +823,7 @@ public class GeminiClient {
             if (e != null && e.has("message")) return e.getString("message");
         } catch (Exception ignored) {
         }
-        return err.length() > 180 ? err.substring(0, 180) : err;
+        return err.length() > 200 ? err.substring(0, 200) : err;
     }
 
     private static String readStream(InputStream is) throws IOException {
@@ -369,7 +837,7 @@ public class GeminiClient {
         return bos.toString("UTF-8");
     }
 
-    // ==================== GEMINI LIVE WEBSOCKET (RFC-6455) ====================
+    // ==================== GEMINI LIVE 1 PRO WEBSOCKET (RFC-6455) ====================
 
     public interface LiveListener {
         void onConnected(String modelName);
@@ -382,17 +850,23 @@ public class GeminiClient {
 
     public static class LiveWsSession {
         private final String apiKey;
+        private final String voiceName;
+        private final String systemContext;
         private final LiveListener listener;
         private volatile boolean running = false;
         private volatile boolean setupDone = false;
+        private volatile boolean serverRequestedGoAway = false;
+        private volatile String resumptionHandle = null;
         private SSLSocket socket;
         private BufferedInputStream in;
         private BufferedOutputStream out;
         private final SecureRandom rng = new SecureRandom();
         private final Object writeLock = new Object();
 
-        public LiveWsSession(String apiKey, LiveListener listener) {
+        public LiveWsSession(String apiKey, String voiceName, String systemContext, LiveListener listener) {
             this.apiKey = apiKey.trim();
+            this.voiceName = (voiceName == null || voiceName.isEmpty()) ? "Fola" : voiceName;
+            this.systemContext = systemContext != null ? systemContext : "";
             this.listener = listener;
         }
 
@@ -402,43 +876,84 @@ public class GeminiClient {
 
         public void start() {
             running = true;
-            new Thread(this::connectLoop, "skydive-live-ws").start();
+            new Thread(this::connectSupervisorLoop, "skydive-live-ws").start();
         }
 
-        private void connectLoop() {
-            KeyCheckResult kc = verifyKey(apiKey);
+        private void connectSupervisorLoop() {
             List<String> modelsToTry = new ArrayList<>();
-            if (kc.ok && kc.liveModel != null) modelsToTry.add(kc.liveModel);
+            if (cachedLiveModel != null && !cachedLiveModel.isEmpty()) {
+                modelsToTry.add(cachedLiveModel);
+            }
             for (String m : LIVE_MODELS) {
                 if (!modelsToTry.contains(m)) modelsToTry.add(m);
             }
 
-            String lastErr = "Bağlantı kurulamadı";
-            for (String model : modelsToTry) {
+            int reconnectCount = 0;
+            String lastErr = "Canlı bağlantı kurulamadı.";
+            boolean queriedDiscovery = false;
+
+            while (running && reconnectCount < 5) {
+                boolean connectedAtLeastOnce = false;
+                for (String model : modelsToTry) {
+                    if (!running) return;
+                    // First try enhanced setup (Thinking LOW + Google Search + NON_BLOCKING tools), fallback to base setup if 1007
+                    for (int variant = 0; variant < 2 && running; variant++) {
+                        boolean enhanced = (variant == 0);
+                        try {
+                            serverRequestedGoAway = false;
+                            openAndRunModel(model, enhanced);
+                            if (!running) return;
+                            if (serverRequestedGoAway || setupDone) {
+                                connectedAtLeastOnce = true;
+                                break;
+                            }
+                        } catch (Exception e) {
+                            lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                            closeSocketQuietly();
+                            if (setupDone) {
+                                connectedAtLeastOnce = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (connectedAtLeastOnce) break;
+                }
+
                 if (!running) return;
-                try {
-                    openAndRunModel(model);
-                    return;
-                } catch (Exception e) {
-                    lastErr = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                    closeSocketQuietly();
-                    if (setupDone) break;
+                if (connectedAtLeastOnce) {
+                    reconnectCount++;
+                    try { Thread.sleep(1000); } catch (InterruptedException ie) { break; }
+                } else if (!queriedDiscovery) {
+                    queriedDiscovery = true;
+                    KeyCheckResult kc = verifyKey(apiKey);
+                    if (kc.ok && kc.liveModel != null && !modelsToTry.contains(kc.liveModel)) {
+                        modelsToTry.add(0, kc.liveModel);
+                        continue;
+                    }
+                    break;
+                } else {
+                    break;
                 }
             }
-            running = false;
-            listener.onDisconnected(lastErr);
+
+            if (running) {
+                running = false;
+                listener.onDisconnected(lastErr);
+            }
         }
 
-        private void openAndRunModel(String model) throws Exception {
+        private void openAndRunModel(String model, boolean enhancedFeatures) throws Exception {
             setupDone = false;
+            Socket tcp = new Socket();
+            tcp.connect(new InetSocketAddress(WS_HOST, 443), 10_000);
             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            socket = (SSLSocket) factory.createSocket(WS_HOST, 443);
-            socket.setSoTimeout(0);
+            socket = (SSLSocket) factory.createSocket(tcp, WS_HOST, 443, true);
+            socket.setSoTimeout(16_000);
             socket.setTcpNoDelay(true);
             socket.startHandshake();
 
-            in = new BufferedInputStream(socket.getInputStream(), 32768);
-            out = new BufferedOutputStream(socket.getOutputStream(), 32768);
+            in = new BufferedInputStream(socket.getInputStream(), 65536);
+            out = new BufferedOutputStream(socket.getOutputStream(), 65536);
 
             byte[] keyBytes = new byte[16];
             rng.nextBytes(keyBytes);
@@ -460,49 +975,89 @@ public class GeminiClient {
             }
             String hdr;
             while ((hdr = readHttpLine(in)) != null && !hdr.isEmpty()) {
-                // drain HTTP response headers
+                // drain headers
             }
 
-            sendJson(buildLiveSetup(model));
+            sendJson(buildLiveSetup(model, enhancedFeatures));
 
             while (running) {
                 String msgText = readWsMessage();
                 if (msgText == null) break;
                 handleServerJson(model, new JSONObject(msgText));
-            }
-            if (running) {
-                running = false;
-                listener.onDisconnected("Canlı oturum kapandı.");
+                if (serverRequestedGoAway) break;
             }
         }
 
-        private JSONObject buildLiveSetup(String model) throws Exception {
+        private JSONObject buildLiveSetup(String model, boolean enhanced) throws Exception {
             JSONObject setup = new JSONObject();
             setup.put("model", model.startsWith("models/") ? model : "models/" + model);
-            setup.put("generationConfig", new JSONObject()
+
+            JSONObject genConfig = new JSONObject()
                     .put("responseModalities", new JSONArray().put("AUDIO"))
                     .put("speechConfig", new JSONObject()
                             .put("voiceConfig", new JSONObject()
-                                    .put("prebuiltVoiceConfig", new JSONObject().put("voiceName", "Aoede")))));
+                                    .put("prebuiltVoiceConfig", new JSONObject().put("voiceName", voiceName))));
+
+            if (enhanced && model.contains("live-1")) {
+                // BidiGenerateContent requires UPPERCASE thinkingLevel ("LOW", "MEDIUM", "HIGH")
+                genConfig.put("thinkingConfig", new JSONObject().put("thinkingLevel", "LOW"));
+            }
+            setup.put("generationConfig", genConfig);
             setup.put("outputAudioTranscription", new JSONObject());
             setup.put("inputAudioTranscription", new JSONObject());
+            setup.put("realtimeInputConfig", new JSONObject()
+                    .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS"));
             setup.put("contextWindowCompression", new JSONObject().put("slidingWindow", new JSONObject()));
+
+            JSONObject resumption = new JSONObject();
+            if (resumptionHandle != null && !resumptionHandle.isEmpty()) {
+                resumption.put("handle", resumptionHandle);
+            }
+            setup.put("sessionResumption", resumption);
+
+            String sysText = "Sen SkyDive AI Ultra canlı sesli ve ekran gören süper zeki asistansın. "
+                    + "Kullanıcıyla akıcı, samimi, zeki ve net Türkçe konuş. "
+                    + "Sana gerçek zamanlı gönderilen ekran görüntülerindeki her detayı (soruları, hataları, fiyatları, mesajları) "
+                    + "derinlemesine analiz et; güncel bilgi gerekiyorsa Google Arama kullan. "
+                    + "Kullanıcı telefondan bir işlem yapmanı (tıkla, yaz, kaydır, uygulama aç, panoya kopyala) isterse: "
+                    + "önce get_screen_elements aracını çağırarak ekrandaki kesin #ID listesini alabilir ve tap_element ile %100 isabetli tıklayabilirsin!\n"
+                    + systemContext;
+
             setup.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(
-                    new JSONObject().put("text",
-                            "Sen SkyDive AI canlı sesli ve ekran gören asistansın. Kullanıcıyla doğal ve kısa Türkçe konuş. "
-                            + "Sana gönderilen telefon ekran görüntülerine bakarak sorularını yanıtla. Kullanıcı ekrana tıklamanı, "
-                            + "kaydırmanı, yazı yazmanı veya uygulama açmanı isterse ilgili aracı (tool) çağır. Koordinatlar 0-1000 aralığındadır."))));
+                    new JSONObject().put("text", sysText))));
+
+            String nonBlocking = (enhanced && model.contains("live-1")) ? "NON_BLOCKING" : null;
 
             JSONArray fnDecls = new JSONArray()
-                    .put(new JSONObject()
+                    .put(withBehavior(new JSONObject()
+                            .put("name", "get_screen_elements")
+                            .put("description", "Aktif ekrandaki tüm butonların, yazı kutularının ve metinlerin Set-of-Mark #ID listesini döndürür")
+                            .put("parameters", new JSONObject().put("type", "OBJECT")
+                                    .put("properties", new JSONObject())), nonBlocking))
+                    .put(withBehavior(new JSONObject()
+                            .put("name", "tap_element")
+                            .put("description", "Set-of-Mark #ID numaralı UI elemanına milimetrik dokunur")
+                            .put("parameters", new JSONObject().put("type", "OBJECT")
+                                    .put("properties", new JSONObject()
+                                            .put("target_id", new JSONObject().put("type", "INTEGER")))
+                                    .put("required", new JSONArray().put("target_id"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
                             .put("name", "tap_screen")
                             .put("description", "Ekranda 0-1000 koordinatına dokunur")
                             .put("parameters", new JSONObject().put("type", "OBJECT")
                                     .put("properties", new JSONObject()
                                             .put("x", new JSONObject().put("type", "INTEGER"))
                                             .put("y", new JSONObject().put("type", "INTEGER")))
-                                    .put("required", new JSONArray().put("x").put("y"))))
-                    .put(new JSONObject()
+                                    .put("required", new JSONArray().put("x").put("y"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
+                            .put("name", "long_press_screen")
+                            .put("description", "Ekranda 0-1000 koordinatına uzun basar")
+                            .put("parameters", new JSONObject().put("type", "OBJECT")
+                                    .put("properties", new JSONObject()
+                                            .put("x", new JSONObject().put("type", "INTEGER"))
+                                            .put("y", new JSONObject().put("type", "INTEGER")))
+                                    .put("required", new JSONArray().put("x").put("y"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
                             .put("name", "swipe_screen")
                             .put("description", "Ekranı (x1,y1)'den (x2,y2)'ye kaydırır (0-1000 aralığı)")
                             .put("parameters", new JSONObject().put("type", "OBJECT")
@@ -511,30 +1066,57 @@ public class GeminiClient {
                                             .put("y1", new JSONObject().put("type", "INTEGER"))
                                             .put("x2", new JSONObject().put("type", "INTEGER"))
                                             .put("y2", new JSONObject().put("type", "INTEGER")))
-                                    .put("required", new JSONArray().put("x1").put("y1").put("x2").put("y2"))))
-                    .put(new JSONObject()
+                                    .put("required", new JSONArray().put("x1").put("y1").put("x2").put("y2"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
                             .put("name", "type_text")
-                            .put("description", "Odaklı metin kutusuna yazı yazar")
+                            .put("description", "Belirtilen target_id veya odaklı yazı kutusuna metin yazar")
                             .put("parameters", new JSONObject().put("type", "OBJECT")
                                     .put("properties", new JSONObject()
-                                            .put("text", new JSONObject().put("type", "STRING")))
-                                    .put("required", new JSONArray().put("text"))))
-                    .put(new JSONObject()
+                                            .put("target_id", new JSONObject().put("type", "INTEGER"))
+                                            .put("text", new JSONObject().put("type", "STRING"))
+                                            .put("press_enter", new JSONObject().put("type", "BOOLEAN")))
+                                    .put("required", new JSONArray().put("text"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
                             .put("name", "press_button")
-                            .put("description", "Sistem tuşuna basar: back, home, recents, notifications")
+                            .put("description", "Sistem tuşuna basar: back, home, recents, notifications, quick_settings, ime_enter")
                             .put("parameters", new JSONObject().put("type", "OBJECT")
                                     .put("properties", new JSONObject()
                                             .put("button", new JSONObject().put("type", "STRING")))
-                                    .put("required", new JSONArray().put("button"))))
-                    .put(new JSONObject()
+                                    .put("required", new JSONArray().put("button"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
                             .put("name", "open_app")
-                            .put("description", "Uygulama adını veya URL'yi açar (örn: YouTube, WhatsApp, Ayarlar)")
+                            .put("description", "Uygulama, ayar veya URL açar (örn: WhatsApp, YouTube: müzik, Google: sorgu, Ayarlar)")
                             .put("parameters", new JSONObject().put("type", "OBJECT")
                                     .put("properties", new JSONObject()
                                             .put("target", new JSONObject().put("type", "STRING")))
-                                    .put("required", new JSONArray().put("target"))));
-            setup.put("tools", new JSONArray().put(new JSONObject().put("functionDeclarations", fnDecls)));
+                                    .put("required", new JSONArray().put("target"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
+                            .put("name", "copy_to_clipboard")
+                            .put("description", "Verilen metni telefon panosuna kopyalar")
+                            .put("parameters", new JSONObject().put("type", "OBJECT")
+                                    .put("properties", new JSONObject()
+                                            .put("text", new JSONObject().put("type", "STRING")))
+                                    .put("required", new JSONArray().put("text"))), nonBlocking))
+                    .put(withBehavior(new JSONObject()
+                            .put("name", "save_memory")
+                            .put("description", "Kullanıcı hakkında önemli bir bilgiyi kalıcı hafızaya kaydeder")
+                            .put("parameters", new JSONObject().put("type", "OBJECT")
+                                    .put("properties", new JSONObject()
+                                            .put("fact", new JSONObject().put("type", "STRING")))
+                                    .put("required", new JSONArray().put("fact"))), nonBlocking));
+
+            JSONArray toolsArr = new JSONArray()
+                    .put(new JSONObject().put("functionDeclarations", fnDecls));
+            if (enhanced) {
+                toolsArr.put(new JSONObject().put("googleSearch", new JSONObject()));
+            }
+            setup.put("tools", toolsArr);
             return new JSONObject().put("setup", setup);
+        }
+
+        private static JSONObject withBehavior(JSONObject fn, String behavior) throws Exception {
+            if (behavior != null) fn.put("behavior", behavior);
+            return fn;
         }
 
         private void handleServerJson(String model, JSONObject msg) throws Exception {
@@ -542,8 +1124,23 @@ public class GeminiClient {
                 JSONObject err = msg.optJSONObject("error");
                 throw new IOException(err != null ? err.optString("message", err.toString()) : "Gemini Live hatası");
             }
+            JSONObject resUpd = msg.optJSONObject("sessionResumptionUpdate");
+            if (resUpd != null) {
+                String nh = resUpd.optString("newHandle", "");
+                if (resUpd.optBoolean("resumable", false) && !nh.isEmpty()) {
+                    resumptionHandle = nh;
+                }
+            }
+            if (msg.has("goAway") || msg.has("go_away")) {
+                serverRequestedGoAway = true;
+                return;
+            }
             if (msg.has("setupComplete") || msg.has("setup_complete")) {
                 setupDone = true;
+                cachedLiveModel = model;
+                if (socket != null) {
+                    try { socket.setSoTimeout(135_000); } catch (Exception ignored) {}
+                }
                 listener.onConnected(model);
                 return;
             }
@@ -563,13 +1160,18 @@ public class GeminiClient {
             }
             JSONObject sc = msg.optJSONObject("serverContent");
             if (sc == null) return;
-            if (sc.optBoolean("interrupted", false)) {
+            boolean interrupted = sc.optBoolean("interrupted", false);
+            if (interrupted) {
                 listener.onInterrupted();
             }
             JSONObject inTr = sc.optJSONObject("inputTranscription");
             if (inTr != null && inTr.has("text")) {
                 String t = inTr.optString("text", "").trim();
                 if (!t.isEmpty()) listener.onTranscript("user", t);
+            }
+            if (interrupted) {
+                // Discard trailing audio/transcript riding on the interrupted turn frame
+                return;
             }
             JSONObject outTr = sc.optJSONObject("outputTranscription");
             if (outTr != null && outTr.has("text")) {
@@ -582,14 +1184,26 @@ public class GeminiClient {
                 if (parts != null) {
                     for (int i = 0; i < parts.length(); i++) {
                         JSONObject p = parts.getJSONObject(i);
+                        if (p.optBoolean("thought", false)) continue;
                         JSONObject inline = p.optJSONObject("inlineData");
                         if (inline != null && inline.optString("mimeType", "").startsWith("audio/pcm")) {
                             byte[] pcm = Base64.decode(inline.optString("data", ""), Base64.DEFAULT);
-                            if (pcm.length > 4) listener.onAudioPcm24k(pcm);
+                            // Filter leading <= 4-byte zero-PCM chunks per Gemini Live 1 best practice
+                            if (pcm != null && pcm.length > 4 && !isTinyZeroChunk(pcm)) {
+                                listener.onAudioPcm24k(pcm);
+                            }
                         }
                     }
                 }
             }
+        }
+
+        private static boolean isTinyZeroChunk(byte[] pcm) {
+            if (pcm.length > 16) return false;
+            for (byte b : pcm) {
+                if (b != 0) return false;
+            }
+            return true;
         }
 
         public void sendAudio16k(byte[] pcm16k, int length) {
@@ -686,12 +1300,20 @@ public class GeminiClient {
                 boolean isMasked = (b1 & 0x80) != 0;
                 long len = b1 & 0x7F;
                 if (len == 126) {
-                    len = ((in.read() & 0xFF) << 8) | (in.read() & 0xFF);
+                    int hi = in.read();
+                    int lo = in.read();
+                    if (hi < 0 || lo < 0) throw new EOFException();
+                    len = ((hi & 0xFF) << 8) | (lo & 0xFF);
                 } else if (len == 127) {
                     len = 0;
                     for (int i = 0; i < 8; i++) {
-                        len = (len << 8) | (in.read() & 0xFF);
+                        int b = in.read();
+                        if (b < 0) throw new EOFException();
+                        len = (len << 8) | (b & 0xFF);
                     }
+                }
+                if (len < 0 || len > 16_777_216L) {
+                    throw new IOException("Geçersiz WS kare boyutu: " + len);
                 }
                 byte[] mask = null;
                 if (isMasked) {
@@ -705,16 +1327,16 @@ public class GeminiClient {
                         data[i] ^= mask[i & 3];
                     }
                 }
-                if (opcode == 0x8) { // Close
+                if (opcode == 0x8) {
                     int closeCode = data.length >= 2 ? (((data[0] & 0xFF) << 8) | (data[1] & 0xFF)) : 1000;
                     String reason = data.length > 2
                             ? new String(data, 2, data.length - 2, StandardCharsets.UTF_8)
                             : "";
-                    throw new IOException("WebSocket kapandı (" + closeCode + " " + reason + ")");
-                } else if (opcode == 0x9) { // Ping -> Pong
+                    throw new IOException("WS " + closeCode + " " + reason);
+                } else if (opcode == 0x9) {
                     sendWsFrame(0xA, data);
                     continue;
-                } else if (opcode == 0xA) { // Pong
+                } else if (opcode == 0xA) {
                     continue;
                 }
                 messageBuf.write(data);

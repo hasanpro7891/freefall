@@ -62,5 +62,5 @@ keytool -genkeypair \
 
 echo "[6/6] Verifying APK..."
 "$BUILD_TOOLS/apksigner" verify --verbose dist/SkyDive-Freefall.apk
-"$BUILD_TOOLS/aapt2" dump badging dist/SkyDive-Freefall.apk | head -n 15
+"$BUILD_TOOLS/aapt2" dump badging dist/SkyDive-Freefall.apk | awk 'NR<=20'
 ls -lh dist/SkyDive-Freefall.apk

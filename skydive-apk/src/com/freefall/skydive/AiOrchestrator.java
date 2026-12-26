@@ -40,11 +40,16 @@ public class AiOrchestrator {
     public static final String KEY_OPENAI_API = "openai_api_key_v2";
     public static final String KEY_OPENAI_BASE = "openai_base_url_v2";
     public static final String KEY_ANTHROPIC_API = "anthropic_api_key_v2";
+    public static final String KEY_OMNIROUTE_ENABLED = "omniroute_gateway_enabled_v4";
+    public static final String KEY_OMNIROUTE_URL = "omniroute_base_url_v4";
+    public static final String KEY_OMNIROUTE_API = "omniroute_api_key_v4";
+    public static final String KEY_DISCOVERED_OMNIROUTE = "discovered_omniroute_models_csv_v4";
     public static final String KEY_AUTO_BEST_MODEL = "auto_best_model_switch_v2"; // default TRUE
     public static final String KEY_PINNED_ROUTE = "pinned_provider_model_v2";     // e.g. "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b"
     public static final String KEY_DISCOVERED_NVIDIA = "discovered_nvidia_models_csv_v2";
 
     public static final String NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
+    public static final String DEFAULT_OMNIROUTE_BASE_URL = "http://127.0.0.1:20128/v1";
     public static final String DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
     public static final String ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
 
@@ -61,6 +66,16 @@ public class AiOrchestrator {
             "qwen/qwen3-235b-a22b",
             "meta/llama-3.3-70b-instruct",
             "meta/llama-3.2-11b-vision-instruct"
+    };
+
+    // OmniRoute (cheaper-inference/OmniRoute) Combo & Multi-Provider Gateway Models
+    public static final String[] OMNIROUTE_DEFAULT_MODELS = {
+            "omniroute/auto",
+            "claude-sonnet-4-5",
+            "gemini-2.5-pro",
+            "deepseek-r1",
+            "qwen3-coder-plus",
+            "gpt-4.1"
     };
 
     public static final String[] OPENAI_DEFAULT_MODELS = {
@@ -86,7 +101,7 @@ public class AiOrchestrator {
     }
 
     public static class ModelRoute {
-        public final String provider; // "gemini", "nvidia", "openai", "anthropic"
+        public final String provider; // "gemini", "nvidia", "omniroute", "openai", "anthropic"
         public final String modelId;
         public final int iqScore;
         public final boolean supportsVision;
@@ -106,6 +121,7 @@ public class AiOrchestrator {
             String pTag;
             switch (provider) {
                 case "nvidia": pTag = "NVIDIA"; break;
+                case "omniroute": pTag = "OmniRoute"; break;
                 case "openai": pTag = "OpenAI"; break;
                 case "anthropic": pTag = "Claude"; break;
                 default: pTag = "Gemini"; break;
@@ -131,6 +147,7 @@ public class AiOrchestrator {
     private static final Map<String, Long> routeCooldownUntilMs = new HashMap<>();
     private static final Map<String, String> routeCooldownReason = new HashMap<>();
     private static volatile List<String> cachedNvidiaModels = new ArrayList<>();
+    private static volatile List<String> cachedOmniRouteModels = new ArrayList<>();
 
     // ==================== PROVIDER KEYS & AUTO-DETECTION ====================
 
@@ -138,6 +155,7 @@ public class AiOrchestrator {
         if (rawKey == null) return "gemini";
         String k = rawKey.trim();
         if (k.startsWith("nvapi-")) return "nvidia";
+        if (k.startsWith("sk_omni_") || k.startsWith("omni_") || k.startsWith("or-omni-")) return "omniroute";
         if (k.startsWith("AIza")) return "gemini";
         if (k.startsWith("sk-ant-") || k.startsWith("ant-")) return "anthropic";
         if (k.startsWith("sk-")) return "openai";
@@ -145,7 +163,7 @@ public class AiOrchestrator {
     }
 
     /**
-     * Auto-routes keys even if user pasted an nvapi- key into the primary API field!
+     * Auto-routes keys even if user pasted an nvapi- or sk_omni_ key into the primary API field!
      */
     public static String getEffectiveKey(Context ctx, String provider) {
         if (ctx == null) return "";
@@ -161,6 +179,14 @@ public class AiOrchestrator {
             if (!nv.isEmpty()) return nv;
             return "nvidia".equals(primaryType) ? primary : "";
         }
+        if ("omniroute".equals(provider)) {
+            if (!SkillPackRegistry.isSkillEnabled(ctx, "omniroute")) return "";
+            String omKey = sp.getString(KEY_OMNIROUTE_API, "").trim();
+            if (!omKey.isEmpty()) return omKey;
+            if ("omniroute".equals(primaryType) && !primary.isEmpty()) return primary;
+            boolean gwEnabled = sp.getBoolean(KEY_OMNIROUTE_ENABLED, false);
+            return gwEnabled ? "omniroute-local" : "";
+        }
         if ("openai".equals(provider)) {
             String oa = sp.getString(KEY_OPENAI_API, "").trim();
             if (!oa.isEmpty()) return oa;
@@ -174,9 +200,72 @@ public class AiOrchestrator {
         return "";
     }
 
+    public static String getOmniRouteBaseUrl(Context ctx) {
+        if (ctx == null) return DEFAULT_OMNIROUTE_BASE_URL;
+        String u = ctx.getSharedPreferences(CognitiveMemory.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_OMNIROUTE_URL, DEFAULT_OMNIROUTE_BASE_URL).trim();
+        if (u.isEmpty()) return DEFAULT_OMNIROUTE_BASE_URL;
+        return u.replaceAll("/+$", "");
+    }
+
+    public static NvidiaVerifyResult verifyOmniRouteGateway(Context ctx, String baseUrl, String apiKey) {
+        NvidiaVerifyResult res = new NvidiaVerifyResult();
+        String cleanUrl = (baseUrl == null || baseUrl.trim().isEmpty())
+                ? DEFAULT_OMNIROUTE_BASE_URL
+                : baseUrl.trim().replaceAll("/+$", "");
+        HttpURLConnection conn = null;
+        try {
+            URL url = URI.create(cleanUrl + "/models").toURL();
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(9000);
+            if (apiKey != null && !apiKey.trim().isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+            }
+            conn.setRequestProperty("Accept", "application/json");
+            int code = conn.getResponseCode();
+            String body = readUtf8(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            if (code != 200) {
+                res.ok = false;
+                res.message = "OmniRoute HTTP " + code + " (" + cleanUrl + ")";
+                return res;
+            }
+            JSONObject root = new JSONObject(body);
+            JSONArray data = root.optJSONArray("data");
+            if (data != null) {
+                for (int i = 0; i < data.length() && res.discoveredModels.size() < 30; i++) {
+                    String id = data.getJSONObject(i).optString("id", "").trim();
+                    if (!id.isEmpty() && !res.discoveredModels.contains(id)) {
+                        res.discoveredModels.add(id);
+                    }
+                }
+            }
+            if (res.discoveredModels.isEmpty()) {
+                Collections.addAll(res.discoveredModels, OMNIROUTE_DEFAULT_MODELS);
+            }
+            cachedOmniRouteModels = new ArrayList<>(res.discoveredModels);
+            if (ctx != null) {
+                saveCsvPref(ctx, KEY_DISCOVERED_OMNIROUTE, res.discoveredModels);
+            }
+            clearRouteCooldownsForProvider("omniroute");
+            res.bestModel = res.discoveredModels.get(0);
+            res.ok = true;
+            res.message = "OmniRoute Gateway Aktif! (" + res.discoveredModels.size() + " model/kombo · En iyi: " + res.bestModel + ")";
+            return res;
+        } catch (Exception e) {
+            res.ok = false;
+            res.message = "OmniRoute Gateway erişilemedi (" + cleanUrl + "): " + e.getMessage();
+            return res;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     public static boolean hasAnyConfiguredKey(Context ctx) {
         return !getEffectiveKey(ctx, "gemini").isEmpty()
                 || !getEffectiveKey(ctx, "nvidia").isEmpty()
+                || !getEffectiveKey(ctx, "omniroute").isEmpty()
                 || !getEffectiveKey(ctx, "openai").isEmpty()
                 || !getEffectiveKey(ctx, "anthropic").isEmpty();
     }
@@ -470,7 +559,27 @@ public class AiOrchestrator {
             }
         }
 
-        // 3. OpenAI / Compatible Models
+        // 3. OmniRoute Universal AI Gateway (cheaper-inference/OmniRoute)
+        if (!getEffectiveKey(ctx, "omniroute").isEmpty()) {
+            List<String> omDisc = !cachedOmniRouteModels.isEmpty()
+                    ? cachedOmniRouteModels
+                    : loadCsvPref(ctx, KEY_DISCOVERED_OMNIROUTE);
+            List<String> omPool = new ArrayList<>();
+            for (String m : OMNIROUTE_DEFAULT_MODELS) {
+                if (omDisc.isEmpty() || omDisc.contains(m)) omPool.add(m);
+            }
+            for (String d : omDisc) {
+                if (!omPool.contains(d) && omPool.size() < 24) omPool.add(d);
+            }
+            if (omPool.isEmpty()) Collections.addAll(omPool, OMNIROUTE_DEFAULT_MODELS);
+            for (String m : omPool) {
+                int sc = m.contains("auto") ? 96 : (m.contains("sonnet") || m.contains("pro") ? 95 : 91);
+                boolean vis = !m.contains("deepseek-r1") && !m.contains("coder");
+                list.add(new ModelRoute("omniroute", m, sc, vis));
+            }
+        }
+
+        // 4. OpenAI / Compatible Models
         if (!getEffectiveKey(ctx, "openai").isEmpty()) {
             for (String m : OPENAI_DEFAULT_MODELS) {
                 int sc = m.contains("mini") ? 82 : 93;
@@ -478,7 +587,7 @@ public class AiOrchestrator {
             }
         }
 
-        // 4. Anthropic Claude Models
+        // 5. Anthropic Claude Models
         if (!getEffectiveKey(ctx, "anthropic").isEmpty()) {
             for (String m : ANTHROPIC_DEFAULT_MODELS) {
                 int sc = m.contains("haiku") ? 83 : 95;
@@ -604,6 +713,7 @@ public class AiOrchestrator {
 
         long t0 = System.currentTimeMillis();
         String validatedPrompt = Guardrails.validateUserPrompt(rawUserPrompt);
+        String inlineSwitchNote = SkillPackRegistry.processInlineSkillSwitches(ctx, validatedPrompt);
         MasterPromptConstitution.RepairedInput repaired = MasterPromptConstitution.analyzeAndRepairInput(validatedPrompt);
         IntentType intent = classifyIntent(repaired.normalizedHint);
 
@@ -623,19 +733,23 @@ public class AiOrchestrator {
         // 2. Deterministic Math / Installment Pre-Calculation
         String calcContext = buildDeterministicMathContext(ctx, sessionId, repaired.normalizedHint);
 
-        // 3. Sanitize Untrusted Screen UI Tree against Prompt Injection
+        // 3. Sanitize Untrusted Screen UI Tree against Prompt Injection + RTK Token Compression
         String sanitizedUiBlock = "";
+        int rtkSavedThisTurn = 0;
         if (uiSnapshot != null) {
-            Guardrails.InspectionResult ir = Guardrails.sanitizeUntrustedContext(uiSnapshot.toPromptTable());
+            SkillPackRegistry.RtkCompressResult uiRtk = SkillPackRegistry.compressContext(ctx, uiSnapshot.toPromptTable());
+            rtkSavedThisTurn += uiRtk.savedTokensEst;
+            Guardrails.InspectionResult ir = Guardrails.sanitizeUntrustedContext(uiRtk.compressedText);
             sanitizedUiBlock = ir.sanitizedText;
             if (ir.injectionDetected && db != null) {
                 db.logAudit("PROMPT_INJECTION_BLOCKED", "BLOCK", String.join("; ", ir.findings));
             }
         }
 
-        // 4. Assemble Full 17 System Context (Master Constitution + Approved SQLite Memories + RAG + Math)
+        // 4. Assemble Full 17 System Context (Master Constitution + 7 Repo Skill Packs + Memories + RTK-Compressed RAG + Math)
         StringBuilder fullSysContext = new StringBuilder();
         fullSysContext.append(MasterPromptConstitution.CORE_CONSTITUTION_PROMPT).append("\n");
+        fullSysContext.append(SkillPackRegistry.buildActiveSkillsSystemBlock(ctx, repaired.normalizedHint)).append("\n");
         if (ctx != null) {
             fullSysContext.append(CognitiveMemory.buildSystemContextBlock(ctx)).append("\n");
             if (db != null && ToolRegistry.isToolEnabled(ctx, "memory_manage")) {
@@ -651,7 +765,10 @@ public class AiOrchestrator {
             }
         }
         if (!ragChunks.isEmpty()) {
-            fullSysContext.append("\n").append(RagEngine.formatGroundedRagBlock(ragChunks));
+            SkillPackRegistry.RtkCompressResult ragRtk = SkillPackRegistry.compressContext(
+                    ctx, RagEngine.formatGroundedRagBlock(ragChunks));
+            rtkSavedThisTurn += ragRtk.savedTokensEst;
+            fullSysContext.append("\n").append(ragRtk.compressedText).append("\n");
         }
         if (!calcContext.isEmpty()) {
             fullSysContext.append("\n=== KESİN HESAP MAKİNESİ ÇIKTISI (BU DEĞERİ KULLAN) ===\n")
@@ -667,7 +784,7 @@ public class AiOrchestrator {
         boolean hasImage = (mainScreenJpeg != null && mainScreenJpeg.length > 0);
         List<ModelRoute> routes = buildUnifiedCandidateRoutes(ctx, mode, hasImage);
         if (routes.isEmpty()) {
-            throw new IOException("API anahtarı bulunamadı. Ayarlar sekmesinden Gemini (AIza...) veya NVIDIA (nvapi-...) anahtarınızı girin.");
+            throw new IOException("API anahtarı bulunamadı. Ayarlar sekmesinden Gemini (AIza...), NVIDIA (nvapi-...) veya OmniRoute Gateway yapılandırın.");
         }
 
         String appsSummary = ctx != null ? SkyDiveAccessibilityService.getInstalledAppsSummary(ctx) : "";
@@ -777,6 +894,12 @@ public class AiOrchestrator {
         rat.append("Niyet: ").append(intent.name())
            .append(" | Model: ").append(winningRoute.displayBadge())
            .append(" | Süre: ").append(elapsed).append(" ms");
+        if (rtkSavedThisTurn > 0) {
+            rat.append(" | RTK Tasarruf: -").append(rtkSavedThisTurn).append(" tok");
+        }
+        if (!inlineSwitchNote.isEmpty()) {
+            rat.append(" | ").append(inlineSwitchNote);
+        }
         if (!ragChunks.isEmpty()) {
             rat.append(" | Yerel RAG: ").append(ragChunks.size()).append(" kaynak");
         }
@@ -981,6 +1104,27 @@ public class AiOrchestrator {
             return callOpenAiCompatibleEndpoint(
                     NVIDIA_BASE_URL,
                     nvKey,
+                    route.modelId,
+                    route.supportsVision,
+                    systemContextBlock,
+                    appsSummary,
+                    convHistory,
+                    userPrompt,
+                    taskSteps,
+                    stateVerificationNote,
+                    sanitizedUiBlock,
+                    mainJpeg,
+                    zoomJpeg,
+                    canControlScreen
+            );
+        }
+
+        if ("omniroute".equals(route.provider)) {
+            String omKey = getEffectiveKey(ctx, "omniroute");
+            String omBase = getOmniRouteBaseUrl(ctx);
+            return callOpenAiCompatibleEndpoint(
+                    omBase,
+                    omKey,
                     route.modelId,
                     route.supportsVision,
                     systemContextBlock,

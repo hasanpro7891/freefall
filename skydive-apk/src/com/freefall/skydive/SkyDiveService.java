@@ -565,6 +565,12 @@ public class SkyDiveService extends Service {
             if (thoughtBox != null) thoughtBox.setVisibility(View.VISIBLE);
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         }));
+        chipRow.addView(makeQuickChip("🪨 Caveman", pal, () -> {
+            String msg = SkillPackRegistry.cycleCavemanLevel(this);
+            setThoughtText(msg + " · " + SkillPackRegistry.getRtkGainSummary(this));
+            if (thoughtBox != null) thoughtBox.setVisibility(View.VISIBLE);
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        }));
         chipRow.addView(makeQuickChip("❓ Neden?", pal, () -> {
             showThoughts = !showThoughts;
             if (thoughtBox != null) {
@@ -1499,6 +1505,7 @@ public class SkyDiveService extends Service {
         String voice = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .getString(CognitiveMemory.KEY_VOICE_NAME, "Fola");
         String sysContext = MasterPromptConstitution.CORE_CONSTITUTION_PROMPT + "\n"
+                + SkillPackRegistry.buildActiveSkillsSystemBlock(this, "") + "\n"
                 + CognitiveMemory.buildSystemContextBlock(this);
 
         liveSession = new GeminiClient.LiveWsSession(apiKey, voice, sysContext, new GeminiClient.LiveListener() {

@@ -20,7 +20,7 @@ import java.util.List;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "seventeen_ai.db";
-    public static final int DB_VERSION = 2;
+    public static final int DB_VERSION = 3;
 
     private static volatile DatabaseHelper singleton;
 
@@ -82,15 +82,19 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 + "FOREIGN KEY(doc_id) REFERENCES rag_documents(id) ON DELETE CASCADE)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc ON rag_chunks(doc_id)");
 
-        // Apply V2 Observability, Tool Calls, Feedback & Eval migrations
+        // Apply V2 & V3 migrations + seed reference data
         applyMigrationV2(db);
         seedInitialData(db);
+        seedSevenSkillRepoDocs(db);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) {
             applyMigrationV2(db);
+        }
+        if (oldVersion < 3) {
+            seedSevenSkillRepoDocs(db);
         }
     }
 
@@ -140,8 +144,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         s.put("updated_at", now);
         db.insert("sessions", null, s);
 
-        // Seed built-in RAG Reference Docs so local RAG grounding works immediately on first launch
-        insertSeedDoc(db, "17 Çekirdek Çalışma ve Doğruluk Protokolü", "system_seed",
+        insertSeedDocIfAbsent(db, "17 Çekirdek Çalışma ve Doğruluk Protokolü", "system_seed",
                 "17 AI-First Sistem Kuralları:\n"
                 + "1. Radikal Dürüstlük ve Hap Bilgi: Selamlama ve dolgu cümlesi yasaktır. İlk cümlede doğrudan net sonuç verilir.\n"
                 + "2. %99,9 Kesinlik ve Varsayım Etiketi: Doğrulanmamış veya tahmin içeren her ifadenin başına **VARSAYIMIM BU:** etiketi konur.\n"
@@ -149,14 +152,32 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 + "4. Bozuk Ses Onarımı: Yarım veya hatalı STT kelimeleri bağlamdan otomatik onarılır, soru sorup iş durdurulmaz.\n"
                 + "5. Görsel Kimlik Koruma (Identity Preservation): Referans yüz görsellerinde göz, burun, çene ve özgün asimetri sabit kısıttır (Feature Locking); yalnız saç, kıyafet, arka plan ve ışık uyarlanır.");
 
-        insertSeedDoc(db, "17 Araçlar, Güvenlik ve Finans Hesaplama Kılavuzu", "system_seed",
+        insertSeedDocIfAbsent(db, "17 Araçlar, Güvenlik ve Finans Hesaplama Kılavuzu", "system_seed",
                 "17 Güvenlik ve Araç Mimarisi:\n"
                 + "• Finans/Kredi Hesapları: Taksit ve kredi sorularında onay engeli ve toplam faiz maliyeti en başta belirtilir; hesaplamalar math_calculator aracıyla deterministik yapılır.\n"
                 + "• Güvenlik Kapısı (Safety Gate): Banka transferi, ödeme tamamlama ve kalıcı veri silme adımlarında otomatik tıklama durdurulup kullanıcıdan açık onay alınır.\n"
                 + "• PII Maskeleme: TC Kimlik, IBAN, kredi kartı ve API anahtarları loglara maskelenerek ([MASKED_*]) yazılır.");
     }
 
-    private void insertSeedDoc(SQLiteDatabase db, String title, String type, String text) {
+    private void seedSevenSkillRepoDocs(SQLiteDatabase db) {
+        insertSeedDocIfAbsent(db, "17 Kurulu Yetenek Paketi: RTK, Caveman ve OmniRoute", "skill_pack_seed",
+                "17 İçinde Kurulu Token & Yönlendirme Motorları:\n"
+                + "• RTK (rtk-ai/rtk — Rust Token Killer): UI ağacı, RAG ve araç çıktılarındaki ANSI kodlarını, boşlukları ve ardışık tekrarları ([xN]) sıkıştırarak girdi token tüketimini %25-%80 azaltır; tasarrufu RTK Gain sayacında izler.\n"
+                + "• Caveman (JuliusBrussee/caveman): '/caveman' komutu veya HUD çipiyle açılır. Tören/dolgu cümlelerini siler, önce yanıtı verir, cümleleri <=20 kelime tutar ve çıktı tokenlarını ~%65 azaltır; kod, sayı ve güvenlik uyarılarını tam korur.\n"
+                + "• OmniRoute (cheaper-inference/OmniRoute): Tek OpenAI-uyumlu uç noktadan (/v1/models ve /v1/chat/completions, varsayılan port 20128) yüzlerce ücretsiz ve frontier modele kota/hata duyarlı otomatik geçiş sağlar.");
+
+        insertSeedDocIfAbsent(db, "17 Kurulu Yetenek Paketi: Superpowers, Karpathy Skills, Ponytail ve UI/UX Pro Max", "skill_pack_seed",
+                "17 İçinde Kurulu Mühendislik ve Tasarım Yetenekleri:\n"
+                + "• Superpowers (obra/superpowers): Kodlama/otomasyon öncesi planlama, kanıta dayalı kök-neden hata ayıklama (Systematic Debugging), TDD ve tamamlandı demeden önce doğrulama (Verification-Before-Completion) uygular.\n"
+                + "• Karpathy Skills (multica-ai/andrej-karpathy-skills): Think Before Coding (varsayım ve ödünleşimleri açıkla), Simplicity First (spekülatif kod yok), Surgical Changes (yalnızca istenen yere dokun), Goal-Driven Execution.\n"
+                + "• Ponytail (DietrichGebert/ponytail): '/ponytail' YAGNI kıdemli geliştirici modu — en iyi kod hiç yazılmayan koddur; mevcut platform yeteneklerini kullanarak en küçük tam çözümü üretir.\n"
+                + "• UI/UX Pro Max (nextlevelbuilder/ui-ux-pro-max-skill): 10 öncelikli tasarım sistemi (WCAG >=4.5:1 kontrast, >=48dp dokunma hedefi, CLS <0.1, 4 küratörlü tema paleti: AI-Native Indigo, Daylight Slate, Cyber Emerald, Nordic Studio).");
+    }
+
+    private void insertSeedDocIfAbsent(SQLiteDatabase db, String title, String type, String text) {
+        try (Cursor c = db.rawQuery("SELECT id FROM rag_documents WHERE title=? LIMIT 1", new String[]{title})) {
+            if (c.moveToFirst()) return;
+        }
         long now = System.currentTimeMillis();
         ContentValues dv = new ContentValues();
         dv.put("title", title);

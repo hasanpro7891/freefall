@@ -88,17 +88,23 @@ public class MainActivity extends Activity {
     private LinearLayout memoriesListLayout;
     private EditText personaBox;
 
-    // Tab 3: Tool Registry, Audit Logs & Golden Eval
+    // Tab 3: 7 Installed Skill Packs, Tool Registry, Audit Logs & Golden Eval
+    private TextView rtkGainBannerView;
+    private LinearLayout skillPacksToggleLayout;
     private TextView evalReportView;
     private LinearLayout toolsToggleLayout;
     private TextView auditTraceView;
 
-    // Tab 4: Multi-Provider Settings & Resilience
+    // Tab 4: Multi-Provider Settings & OmniRoute Gateway
     private Button autoFailoverBtn;
     private EditText geminiKeyBox;
     private TextView geminiStatusView;
     private EditText nvidiaKeyBox;
     private TextView nvidiaStatusView;
+    private EditText omniRouteUrlBox;
+    private EditText omniRouteKeyBox;
+    private TextView omniRouteStatusView;
+    private Button omniRouteToggleBtn;
     private EditText openaiKeyBox;
     private EditText openaiBaseBox;
     private EditText anthropicKeyBox;
@@ -127,7 +133,7 @@ public class MainActivity extends Activity {
         outer.setPadding(pad, dp(18), pad, dp(28));
         rootScroll.addView(outer);
 
-        // 1. Top Brand Header + Network Offline/Online Pill + Model Switcher + Theme Toggle
+        // 1. Top Brand Header + Network Offline/Online Pill + Model Switcher + UI/UX Pro Max Theme Cycler
         outer.addView(buildTopHeader());
 
         // 2. First-Launch 3-Step Onboarding Card (if not dismissed yet)
@@ -212,7 +218,7 @@ public class MainActivity extends Activity {
         titleCol.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Gemini 4 · NVIDIA NIM · Oto Model Geçişi · Yerel RAG");
+        sub.setText("Gemini 4 · NVIDIA NIM · OmniRoute · RTK · 7 Repo Kurulu");
         sub.setTextColor(pal.textMuted);
         sub.setTextSize(11.5f);
         titleCol.addView(sub);
@@ -221,15 +227,16 @@ public class MainActivity extends Activity {
 
         Button themeBtn = DesignTokens.createPrimaryButton(
                 this,
-                pal.isLight ? "🌙 Koyu" : "☀️ Açık",
+                "🎨 Tema",
                 pal.chipFill,
-                "Açık ve Koyu temayı değiştir"
+                "UI/UX Pro Max tema paletini değiştir: " + DesignTokens.getThemePresetName(this)
         );
         themeBtn.setTextColor(pal.textPrimary);
         themeBtn.setMinimumHeight(dp(42));
         themeBtn.setOnClickListener(v -> {
             saveProviderInputsSilently();
-            DesignTokens.setLightTheme(this, !pal.isLight);
+            DesignTokens.cycleThemePreset(this);
+            Toast.makeText(this, "UI/UX Pro Max Tema: " + DesignTokens.getThemePresetName(this), Toast.LENGTH_SHORT).show();
             recreate();
         });
         topRow.addView(themeBtn);
@@ -906,29 +913,40 @@ public class MainActivity extends Activity {
         return col;
     }
 
-    // ==================== TAB 3: TOOL REGISTRY, GUARDRAILS & GOLDEN EVAL ====================
+    // ==================== TAB 3: 7 INSTALLED SKILL REPOS, TOOL REGISTRY & GOLDEN EVAL ====================
 
     private LinearLayout buildToolsAndEvalTab() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
 
-        // 1. Automated Golden Eval Runner Card
+        // 0. 7 Installed Repo Skill Packs Manager Card (RTK, Caveman, Superpowers, Karpathy, Ponytail, UI/UX Pro Max, OmniRoute)
+        LinearLayout skillsCard = DesignTokens.createCard(this, pal);
+        skillsCard.addView(DesignTokens.createHeading(this, pal, "🧩 Kurulu 7 Süper Yetenek Paketi (Aktif Motorlar)"));
+        rtkGainBannerView = DesignTokens.createStatusBanner(this, pal, SkillPackRegistry.getRtkGainSummary(this), pal.borderFocus);
+        skillsCard.addView(rtkGainBannerView, topMarginLp(8));
+
+        skillPacksToggleLayout = new LinearLayout(this);
+        skillPacksToggleLayout.setOrientation(LinearLayout.VERTICAL);
+        skillsCard.addView(skillPacksToggleLayout, topMarginLp(8));
+        col.addView(skillsCard);
+
+        // 1. Automated 10-Case Golden Eval Runner Card
         LinearLayout evalCard = DesignTokens.createCard(this, pal);
-        evalCard.addView(DesignTokens.createHeading(this, pal, "🧪 Altın Veri Seti, Güvenlik & Model Geçiş Eval Sistemi"));
+        evalCard.addView(DesignTokens.createHeading(this, pal, "🧪 10'lu Altın Veri Seti, 7 Repo & Güvenlik Eval Sistemi"));
         TextView ed = DesignTokens.createBody(this, pal,
-                "Prompt injection kalkanı, PII maskeleme (Gemini + NVIDIA + IBAN + TC), bozuk ses onarımı, yerel RAG kaynak erişimi, deterministik kredi faiz hesabı, onay kapısı ve kota dolumu otomatik model geçişini tek tıkla doğrular.");
+                "Prompt injection kalkanı, PII maskeleme (Gemini + NVIDIA + OmniRoute + IBAN + TC), bozuk ses onarımı, yerel RAG kaynak erişimi, kredi faiz hesabı, onay kapısı, RTK sıkıştırma, 7 yetenek paketi ve kota bitimi otomatik model geçişini tek tıkla doğrular.");
         ed.setPadding(0, dp(4), 0, dp(8));
         evalCard.addView(ed);
 
         Button runEvalBtn = DesignTokens.createPrimaryButton(
-                this, "▶️ 8'li Altın Eval Testini Çalıştır", pal.accentSuccess, "Altın veri seti değerlendirme testlerini çalıştır");
+                this, "▶️ 10'lu Altın Eval Testini Çalıştır", pal.accentSuccess, "Altın veri seti değerlendirme testlerini çalıştır");
         runEvalBtn.setOnClickListener(v -> executeGoldenEvalSuite());
         evalCard.addView(runEvalBtn);
 
         evalReportView = DesignTokens.createStatusBanner(
                 this, pal, "Henüz bu oturumda Eval çalıştırılmadı. Doğrulamak için yukarıdaki butona dokunun.", pal.borderSubtle);
         evalCard.addView(evalReportView, topMarginLp(8));
-        col.addView(evalCard);
+        col.addView(evalCard, topMarginLp(12));
 
         // 2. Tool Registry & Permission Boundaries
         LinearLayout toolsCard = DesignTokens.createCard(this, pal);
@@ -950,7 +968,7 @@ public class MainActivity extends Activity {
     }
 
     private void executeGoldenEvalSuite() {
-        evalReportView.setText("⏳ Altın veri seti ve güvenlik testleri çalıştırılıyor...");
+        evalReportView.setText("⏳ Altın veri seti, 7 yetenek motoru ve güvenlik testleri çalıştırılıyor...");
         new Thread(() -> {
             final EvalRunner.SuiteReport rep = EvalRunner.runGoldenSuite(MainActivity.this);
             runOnUiThread(() -> {
@@ -966,7 +984,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    // ==================== TAB 4: MULTI-PROVIDER SETTINGS (GEMINI + NVIDIA NIM + FAILOVER) ====================
+    // ==================== TAB 4: MULTI-PROVIDER SETTINGS (GEMINI + NVIDIA NIM + OMNIROUTE + FAILOVER) ====================
 
     private LinearLayout buildSettingsTab() {
         LinearLayout col = new LinearLayout(this);
@@ -977,7 +995,7 @@ public class MainActivity extends Activity {
         LinearLayout routerCard = DesignTokens.createCard(this, pal);
         routerCard.addView(DesignTokens.createHeading(this, pal, "⚡ Otomatik En İyi Model & Kota Yedekleme Yönlendiricisi"));
         TextView rDesc = DesignTokens.createBody(this, pal,
-                "Aktifken tüm tanımlı sağlayıcılarınızı (Google Gemini, NVIDIA NIM, OpenAI, Claude) zeka puanına göre sıralar. Seçili modelin token/kotası biterse (HTTP 429/402/503) işlemi kesmeden milisaniyeler içinde sıradaki en güçlü aktif modele geçer.");
+                "Aktifken tüm tanımlı sağlayıcılarınızı (Google Gemini, NVIDIA NIM, OmniRoute Gateway, OpenAI, Claude) zeka puanına göre sıralar. Seçili modelin token/kotası biterse (HTTP 429/402/503) işlemi kesmeden sıradaki en güçlü aktif modele geçer.");
         rDesc.setPadding(0, dp(4), 0, dp(8));
         routerCard.addView(rDesc);
 
@@ -1040,9 +1058,53 @@ public class MainActivity extends Activity {
         nvCard.addView(nvidiaStatusView);
         col.addView(nvCard, topMarginLp(12));
 
-        // 4. Optional OpenAI-Compatible / Local Ollama & Anthropic Claude Card
+        // 4. OmniRoute Universal AI Gateway Card (cheaper-inference/OmniRoute)
+        LinearLayout omniCard = DesignTokens.createCard(this, pal);
+        omniCard.addView(DesignTokens.createHeading(this, pal, "3) 🌐 OmniRoute Evrensel AI Gateway (cheaper-inference/OmniRoute)"));
+        TextView omniInfo = DesignTokens.createBody(this, pal,
+                "Tek OpenAI-uyumlu uç noktadan (/v1/models & /v1/chat/completions) 300+ ücretsiz ve frontier kombo modele (omniroute/auto, claude-sonnet-4-5, gemini-2.5-pro, deepseek-r1) kota duyarlı yönlendirme sağlar.");
+        omniInfo.setPadding(0, dp(4), 0, dp(6));
+        omniCard.addView(omniInfo);
+
+        omniRouteUrlBox = makeStyledInput("OmniRoute Base URL (Varsayılan: http://127.0.0.1:20128/v1)", false);
+        omniRouteUrlBox.setText(sp.getString(AiOrchestrator.KEY_OMNIROUTE_URL, AiOrchestrator.DEFAULT_OMNIROUTE_BASE_URL));
+        omniCard.addView(omniRouteUrlBox);
+
+        omniRouteKeyBox = makeStyledInput("OmniRoute API Anahtarı (sk_omni_... veya yerel ağ için boş)", false);
+        omniRouteKeyBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        omniRouteKeyBox.setText(sp.getString(AiOrchestrator.KEY_OMNIROUTE_API, ""));
+        omniCard.addView(omniRouteKeyBox, topMarginLp(6));
+
+        LinearLayout omniBtnRow = new LinearLayout(this);
+        omniBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        omniRouteToggleBtn = DesignTokens.createPrimaryButton(this, "", pal.chipFill, "OmniRoute yerel/uzak yönlendiriciyi etkinleştir");
+        omniRouteToggleBtn.setOnClickListener(v -> {
+            boolean cur = getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE)
+                    .getBoolean(AiOrchestrator.KEY_OMNIROUTE_ENABLED, false);
+            getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE)
+                    .edit().putBoolean(AiOrchestrator.KEY_OMNIROUTE_ENABLED, !cur).apply();
+            saveProviderInputsSilently();
+            refreshAllDynamicViews();
+        });
+        LinearLayout.LayoutParams ob1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        ob1.rightMargin = dp(6);
+        omniBtnRow.addView(omniRouteToggleBtn, ob1);
+
+        Button verifyOmniBtn = DesignTokens.createPrimaryButton(
+                this, "🌐 Kaydet & Test Et", pal.accentPrimary, "OmniRoute Gateway bağlantısını doğrula");
+        verifyOmniBtn.setOnClickListener(v -> saveAndVerifyOmniRoute());
+        omniBtnRow.addView(verifyOmniBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        omniCard.addView(omniBtnRow, topMarginLp(8));
+
+        omniRouteStatusView = DesignTokens.createBody(this, pal, "Yerel (Termux/PC LAN :20128) veya bulut OmniRoute sunucunuzu bağlayın.");
+        omniRouteStatusView.setPadding(0, dp(6), 0, 0);
+        omniCard.addView(omniRouteStatusView);
+        col.addView(omniCard, topMarginLp(12));
+
+        // 5. Optional OpenAI-Compatible / Local Ollama & Anthropic Claude Card
         LinearLayout extCard = DesignTokens.createCard(this, pal);
-        extCard.addView(DesignTokens.createHeading(this, pal, "3) Ek Sağlayıcılar (OpenAI / Yerel Ollama / Anthropic)"));
+        extCard.addView(DesignTokens.createHeading(this, pal, "4) Ek Sağlayıcılar (OpenAI / Yerel Ollama / Anthropic)"));
 
         openaiKeyBox = makeStyledInput("OpenAI / OpenRouter / Yerel Anahtar (sk-...)", false);
         openaiKeyBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
@@ -1070,9 +1132,9 @@ public class MainActivity extends Activity {
         extCard.addView(saveExtBtn, topMarginLp(8));
         col.addView(extCard, topMarginLp(12));
 
-        // 5. Intelligence Mode & Voice Selector Card
+        // 6. Intelligence Mode & Voice Selector Card
         LinearLayout modeCard = DesignTokens.createCard(this, pal);
-        modeCard.addView(DesignTokens.createHeading(this, pal, "4) Çalışma Modu & Ses Tonu"));
+        modeCard.addView(DesignTokens.createHeading(this, pal, "5) Çalışma Modu & Ses Tonu"));
 
         LinearLayout r1 = new LinearLayout(this);
         r1.setOrientation(LinearLayout.HORIZONTAL);
@@ -1111,11 +1173,16 @@ public class MainActivity extends Activity {
         SharedPreferences.Editor ed = getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE).edit();
         if (geminiKeyBox != null) {
             String gk = geminiKeyBox.getText().toString().trim();
-            // If user pasted nvapi- into the first box, store it in NVIDIA slot automatically!
             if (gk.startsWith("nvapi-")) {
                 ed.putString(AiOrchestrator.KEY_NVIDIA_API, gk);
                 if (nvidiaKeyBox != null && nvidiaKeyBox.getText().toString().trim().isEmpty()) {
                     nvidiaKeyBox.setText(gk);
+                }
+            } else if (gk.startsWith("sk_omni_") || gk.startsWith("omni_")) {
+                ed.putString(AiOrchestrator.KEY_OMNIROUTE_API, gk);
+                ed.putBoolean(AiOrchestrator.KEY_OMNIROUTE_ENABLED, true);
+                if (omniRouteKeyBox != null && omniRouteKeyBox.getText().toString().trim().isEmpty()) {
+                    omniRouteKeyBox.setText(gk);
                 }
             } else {
                 ed.putString(SkyDiveService.KEY_API, gk);
@@ -1124,6 +1191,15 @@ public class MainActivity extends Activity {
         if (nvidiaKeyBox != null) {
             String nk = nvidiaKeyBox.getText().toString().trim();
             if (!nk.isEmpty()) ed.putString(AiOrchestrator.KEY_NVIDIA_API, nk);
+        }
+        if (omniRouteUrlBox != null) {
+            String ou = omniRouteUrlBox.getText().toString().trim();
+            ed.putString(AiOrchestrator.KEY_OMNIROUTE_URL, ou.isEmpty() ? AiOrchestrator.DEFAULT_OMNIROUTE_BASE_URL : ou);
+        }
+        if (omniRouteKeyBox != null) {
+            String ok = omniRouteKeyBox.getText().toString().trim();
+            ed.putString(AiOrchestrator.KEY_OMNIROUTE_API, ok);
+            if (!ok.isEmpty()) ed.putBoolean(AiOrchestrator.KEY_OMNIROUTE_ENABLED, true);
         }
         if (openaiKeyBox != null) {
             ed.putString(AiOrchestrator.KEY_OPENAI_API, openaiKeyBox.getText().toString().trim());
@@ -1138,6 +1214,24 @@ public class MainActivity extends Activity {
         ed.apply();
     }
 
+    private void saveAndVerifyOmniRoute() {
+        getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE)
+                .edit().putBoolean(AiOrchestrator.KEY_OMNIROUTE_ENABLED, true).apply();
+        saveProviderInputsSilently();
+        final String url = AiOrchestrator.getOmniRouteBaseUrl(this);
+        final String key = getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE)
+                .getString(AiOrchestrator.KEY_OMNIROUTE_API, "").trim();
+        omniRouteStatusView.setText("⏳ OmniRoute Gateway (" + url + "/models) sorgulanıyor...");
+        new Thread(() -> {
+            final AiOrchestrator.NvidiaVerifyResult r = AiOrchestrator.verifyOmniRouteGateway(MainActivity.this, url, key);
+            runOnUiThread(() -> {
+                omniRouteStatusView.setText((r.ok ? "✅ " : "⚠️ ") + r.message);
+                omniRouteStatusView.setTextColor(r.ok ? pal.accentSuccess : pal.accentWarning);
+                refreshAllDynamicViews();
+            });
+        }).start();
+    }
+
     private void verifyGeminiOrAutoDetectKey() {
         saveProviderInputsSilently();
         final String key = geminiKeyBox.getText().toString().trim();
@@ -1147,6 +1241,10 @@ public class MainActivity extends Activity {
         }
         if (key.startsWith("nvapi-")) {
             saveAndVerifyNvidiaKey();
+            return;
+        }
+        if (key.startsWith("sk_omni_") || key.startsWith("omni_")) {
+            saveAndVerifyOmniRoute();
             return;
         }
         geminiStatusView.setText("⏳ Google sunucularından aktif Gemini 4 & Live modelleri doğrulanıyor...");
@@ -1271,12 +1369,23 @@ public class MainActivity extends Activity {
             autoFailoverBtn.setBackground(DesignTokens.surfaceDrawable(
                     this, autoOn ? pal.accentSuccess : pal.accentWarning, 0, DesignTokens.RADIUS_MD));
         }
+        if (omniRouteToggleBtn != null) {
+            boolean omOn = !AiOrchestrator.getEffectiveKey(this, "omniroute").isEmpty();
+            omniRouteToggleBtn.setText(omOn ? "🟢 OmniRoute: AKTİF" : "⚪ OmniRoute: KAPALI");
+            omniRouteToggleBtn.setTextColor(omOn ? Color.WHITE : pal.textPrimary);
+            omniRouteToggleBtn.setBackground(DesignTokens.surfaceDrawable(
+                    this, omOn ? pal.accentSuccess : pal.chipFill, 0, DesignTokens.RADIUS_MD));
+        }
+        if (rtkGainBannerView != null) {
+            rtkGainBannerView.setText(SkillPackRegistry.getRtkGainSummary(this)
+                    + "  |  " + SkillPackRegistry.getActiveSkillsShortSummary(this));
+        }
 
         // 3. Permissions & Observability Metrics
         refreshPermissionStatus();
         refreshObservabilityCard();
 
-        // 4. Session History, RAG Documents, Memories, Tools & Audit Logs
+        // 4. Session History, RAG Documents, Memories, 7 Skills, Tools & Audit Logs
         refreshSessionHistory();
         refreshRagDocumentsList();
         refreshMemoriesList();
@@ -1304,9 +1413,9 @@ public class MainActivity extends Activity {
         boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         boolean keyOk = AiOrchestrator.hasAnyConfiguredKey(this);
 
-        String txt = (keyOk ? "✅" : "⚠️") + " Çoklu Model Anahtarı: "
+        String txt = (keyOk ? "✅" : "⚠️") + " Çoklu Model & OmniRoute: "
                 + (keyOk ? ("Hazır (" + AiOrchestrator.listAllConfiguredRoutes(this).size() + " model rotası aktif)")
-                         : "Eksik — Ayarlar sekmesinden Gemini veya NVIDIA NIM anahtarı girin")
+                         : "Eksik — Ayarlar sekmesinden Gemini, NVIDIA NIM veya OmniRoute açın")
                 + "\n" + (acc ? "✅" : "⭐") + " Erişilebilirlik Set-of-Mark (#ID): "
                 + (acc ? "AÇIK (Milimetrik okuma & otonom kontrol hazır)" : "KAPALI — Otonom tıklama/yazma için 1. butondan açın")
                 + "\n" + (overlay ? "✅" : "⚠️") + " Yüzen Alt Panel (Overlay): " + (overlay ? "Açık" : "Kapalı (2. butondan açın)")
@@ -1321,6 +1430,9 @@ public class MainActivity extends Activity {
                 + "  |  Ort. Gecikme: " + st.avgLatencyMs + " ms"
                 + "\n• Tahmini Token Kullanımı: ~" + st.totalTokensEst + " token"
                 + "  |  Araç Çağrısı: " + st.totalToolCalls
+                + "\n• " + SkillPackRegistry.getRtkGainSummary(this)
+                + "\n• Kurulu 7 Repo Motoru: " + SkillPackRegistry.getActiveSkillsShortSummary(this)
+                + "  |  Tema: " + DesignTokens.getThemePresetName(this)
                 + "\n• Yerel RAG Kaynağı: " + st.ragDocCount + " belge"
                 + "  |  Onaylı Kalıcı Bellek: " + st.memoryCount + " kayıt"
                 + "\n• Kullanıcı Memnuniyeti: 👍 " + st.positiveFeedback + "  /  👎 " + st.negativeFeedback
@@ -1407,6 +1519,55 @@ public class MainActivity extends Activity {
     }
 
     private void refreshToolsAndAuditViews() {
+        if (skillPacksToggleLayout != null) {
+            skillPacksToggleLayout.removeAllViews();
+            for (final SkillPackRegistry.SkillPack pack : SkillPackRegistry.listAllPacks()) {
+                final boolean enabled = SkillPackRegistry.isSkillEnabled(this, pack.id);
+                String badgeText;
+                if ("caveman".equals(pack.id)) {
+                    badgeText = SkillPackRegistry.getCavemanLevel(this).toUpperCase();
+                } else if ("ponytail".equals(pack.id)) {
+                    badgeText = SkillPackRegistry.getPonytailLevel(this).toUpperCase();
+                } else {
+                    badgeText = enabled ? "AKTİF" : "KAPALI";
+                }
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(8), dp(10), dp(8));
+                row.setBackground(DesignTokens.surfaceDrawable(this, pal.bgElevated, pal.borderSubtle, DesignTokens.RADIUS_SM));
+
+                TextView label = DesignTokens.createBody(this, pal,
+                        pack.titleTr + " [" + pack.repoSlug + "]\n" + pack.summaryTr);
+                label.setTextColor(pal.textPrimary);
+                row.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                Button toggle = DesignTokens.createPrimaryButton(
+                        this,
+                        badgeText,
+                        enabled ? pal.accentSuccess : pal.chipFill,
+                        pack.titleTr + " durumunu değiştir"
+                );
+                if (!enabled) toggle.setTextColor(pal.textPrimary);
+                toggle.setMinimumHeight(dp(40));
+                toggle.setOnClickListener(v -> {
+                    if ("caveman".equals(pack.id)) {
+                        SkillPackRegistry.cycleCavemanLevel(this);
+                    } else if ("ponytail".equals(pack.id)) {
+                        String cur = SkillPackRegistry.getPonytailLevel(this);
+                        String next = "off".equals(cur) ? "full" : ("full".equals(cur) ? "ultra" : "off");
+                        SkillPackRegistry.setPonytailLevel(this, next);
+                    } else {
+                        SkillPackRegistry.setSkillEnabled(this, pack.id, !enabled);
+                    }
+                    refreshAllDynamicViews();
+                });
+                row.addView(toggle);
+                skillPacksToggleLayout.addView(row, topMarginLp(6));
+            }
+        }
+
         if (toolsToggleLayout != null) {
             toolsToggleLayout.removeAllViews();
             for (final ToolRegistry.ToolSpec spec : ToolRegistry.listAllTools()) {

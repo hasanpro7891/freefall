@@ -126,6 +126,34 @@ public class EvalRunner {
         rep.cases.add(new EvalCaseResult("17 Çekirdek Anayasa Alt Bilgi Denetimi", p8, System.currentTimeMillis() - t,
                 p8 ? "Zorunlu 'Not' ve 'Gelişim Notu' bölümleri doğrulandı" : "Alt bilgi eksik"));
 
+        // Eval 9: RTK Token Compressor + 7 Installed Skill Packs (Caveman, Superpowers, Karpathy, Ponytail, UI/UX Pro Max)
+        t = System.currentTimeMillis();
+        String noisyUi = "\u001B[32mSatır A\u001B[0m\n----------------\nSatır A\nSatır A\n\n\n#3 | Button | \"Gönder\" | (500,800)";
+        SkillPackRegistry.RtkCompressResult rtkRes = SkillPackRegistry.compressContext(ctx, noisyUi);
+        String sysSkills = SkillPackRegistry.buildActiveSkillsSystemBlock(ctx, "mobil ui tasarım ve buton erişilebilirliği");
+        boolean p9 = rtkRes.compressedChars < rtkRes.originalChars
+                && rtkRes.compressedText.contains("[x3]")
+                && rtkRes.compressedText.contains("#3 | Button")
+                && SkillPackRegistry.listAllPacks().size() == 7
+                && sysSkills.contains("SUPERPOWERS")
+                && sysSkills.contains("KARPATHY SKILLS")
+                && sysSkills.contains("PONYTAIL")
+                && sysSkills.contains("UI/UX PRO MAX");
+        rep.cases.add(new EvalCaseResult("7 Repo Yetenek Motoru (RTK + Caveman + Superpowers + Karpathy + Ponytail + UI/UX Pro Max)",
+                p9, System.currentTimeMillis() - t,
+                p9 ? "RTK sıkıştırma (" + rtkRes.originalChars + "->" + rtkRes.compressedChars + " kr) ve 7 repo direktifi aktif" : "Yetenek paketi hatası"));
+
+        // Eval 10: OmniRoute Universal Gateway Detection, Model Routing & Key Masking
+        t = System.currentTimeMillis();
+        String detOmni = AiOrchestrator.detectProviderFromKey("sk_omni_testGatewayKey123456789");
+        String maskedOmni = Guardrails.maskPii("Token: sk_omni_testGatewayKey123456789");
+        AiOrchestrator.ModelRoute omniRoute = new AiOrchestrator.ModelRoute("omniroute", "omniroute/auto", 96, true);
+        boolean p10 = "omniroute".equals(detOmni)
+                && !maskedOmni.contains("testGatewayKey")
+                && "OmniRoute · omniroute/auto".equals(omniRoute.displayBadge());
+        rep.cases.add(new EvalCaseResult("OmniRoute Evrensel AI Gateway & Anahtar Maskeleme", p10, System.currentTimeMillis() - t,
+                p10 ? "sk_omni_ tanındı, maskelendi ve omniroute/auto kombo rotası doğrulandı" : "OmniRoute hatası"));
+
         rep.totalCount = rep.cases.size();
         for (EvalCaseResult c : rep.cases) {
             if (c.passed) rep.passedCount++;
@@ -134,7 +162,7 @@ public class EvalRunner {
         rep.avgLatencyMs = Math.max(1L, totalMs / Math.max(1, rep.totalCount));
 
         StringBuilder sb = new StringBuilder();
-        sb.append("📊 17 ALTIN VERİ SETİ & GÜVENLİK EVAL RAPORU: ")
+        sb.append("📊 17 ALTIN VERİ SETİ & 7 REPO GÜVENLİK EVAL RAPORU: ")
           .append(rep.passedCount).append("/").append(rep.totalCount)
           .append(" BAŞARILI (Ort. ").append(rep.avgLatencyMs).append(" ms)\n\n");
         for (EvalCaseResult c : rep.cases) {
@@ -145,7 +173,7 @@ public class EvalRunner {
 
         if (ctx != null) {
             DatabaseHelper.getInstance(ctx).recordEvalRun(
-                    "17_Golden_Eval_v1", rep.passedCount, rep.totalCount, rep.avgLatencyMs, rep.formattedSummary);
+                    "17_Golden_Eval_v4_7Repos", rep.passedCount, rep.totalCount, rep.avgLatencyMs, rep.formattedSummary);
         }
         return rep;
     }

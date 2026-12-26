@@ -48,7 +48,19 @@
 
 ---
 
-## 2. Çoklu Sağlayıcı & Kota Bitiminde Otomatik En İyi Modele Geçiş
+## 2. Kurulu 7 Süper Yetenek Paketi (`SkillPackRegistry` · `v4.0.0-17-7repos`)
+
+1. **RTK (`rtk-ai/rtk` — Rust Token Killer)**: UI ağacı, RAG ve araç çıktılarındaki ANSI kodlarını, boşlukları ve ardışık tekrarları (`[xN]`) sıkıştırarak girdi token tüketimini %25–%80 azaltır (`🦀 RTK Gain` sayacıyla canlı ölçülür).
+2. **Caveman (`JuliusBrussee/caveman`)**: `/caveman` komutu veya yüzen HUD üzerindeki `🪨 Caveman` çipiyle açılır (`OFF`/`FULL`/`ULTRA`). Dolgu cümlelerini siler, önce yanıtı verir ve çıktı tokenlarını ~%65 azaltır.
+3. **Superpowers (`obra/superpowers`)**: Kanıta dayalı kök-neden hata ayıklama (*Systematic Debugging*), TDD yaklaşımı, adım adım planlama ve tamamlandı demeden önce doğrulama (*Verification-Before-Completion*).
+4. **Karpathy Skills (`multica-ai/andrej-karpathy-skills`)**: *Think Before Coding*, *Simplicity First*, *Surgical Changes* ve *Goal-Driven Execution* kodlama disiplini.
+5. **Ponytail (`DietrichGebert/ponytail`)**: `/ponytail` YAGNI kıdemli geliştirici modu (*"En iyi kod hiç yazılmayan koddur"*).
+6. **UI/UX Pro Max (`nextlevelbuilder/ui-ux-pro-max-skill`)**: 10 öncelikli tasarım/erişilebilirlik zekası + üst bardaki `🎨 Tema` butonuyla geçiş yapılan 4 küratörlü palet (*AI-Native Indigo*, *Daylight Slate*, *Cyber Emerald*, *Nordic Studio*).
+7. **OmniRoute (`cheaper-inference/OmniRoute`)**: Tek OpenAI-uyumlu uç noktadan (`/v1/models` ve `/v1/chat/completions`, varsayılan `:20128`) 300+ ücretsiz ve frontier kombo modele (`omniroute/auto` vb.) kota duyarlı yönlendirme.
+
+---
+
+## 3. Çoklu Sağlayıcı & Kota Bitiminde Otomatik En İyi Modele Geçiş
 
 1. **Google Gemini (`AIza...`)**: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-argon`, `gemini-helium`, `gemini-3.8-flash` + gerçek zamanlı sesli `gemini-live-1`.
 2. **NVIDIA NIM (`nvapi-...` — `https://integrate.api.nvidia.com/v1`)**: `nvidia/nemotron-3.5-super-vl-120b-a12b`, `qwen/qwen3.5-vl-397b-a17b`, `moonshotai/kimi-k2.5`, `meta/llama-3.2-90b-vision-instruct`, `deepseek-ai/deepseek-r1`, `qwen/qwen3-235b-a22b`.

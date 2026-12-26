@@ -18,7 +18,15 @@ import android.widget.TextView;
 public class DesignTokens {
 
     public static final String KEY_LIGHT_THEME = "ui_light_theme_v2";
+    public static final String KEY_PRO_MAX_PRESET = "ui_pro_max_preset_v4"; // 0=AI-Native Indigo Dark, 1=Daylight Light, 2=Emerald Dark, 3=Nordic Dark
     public static final String KEY_ONBOARDING_DONE = "ui_onboarding_done_v2";
+
+    public static final String[] PRO_MAX_PRESET_NAMES = {
+            "🌙 AI-Native Indigo (Koyu)",
+            "☀️ Daylight Slate (Açık)",
+            "🟢 Cyber Emerald (Koyu)",
+            "🔷 Nordic Studio (Koyu)"
+    };
 
     // Spacing & Radius scale (in dp)
     public static final int SPACE_XS = 4;
@@ -34,6 +42,7 @@ public class DesignTokens {
 
     public static class Palette {
         public final boolean isLight;
+        public final int presetIndex;
         public final int bgCanvas;
         public final int bgSurface;
         public final int bgElevated;
@@ -50,9 +59,14 @@ public class DesignTokens {
         public final int chipFill;
 
         public Palette(boolean light) {
-            this.isLight = light;
-            if (light) {
-                // High-contrast calm Slate/Paper Light Theme (WCAG AA >= 7:1 primary contrast)
+            this(light ? 1 : 0);
+        }
+
+        public Palette(int presetIdx) {
+            this.presetIndex = (presetIdx >= 0 && presetIdx < 4) ? presetIdx : 0;
+            this.isLight = (this.presetIndex == 1);
+            if (this.presetIndex == 1) {
+                // 1: UI/UX Pro Max Daylight Slate/Paper Light (WCAG AA >= 7:1 contrast)
                 bgCanvas      = 0xFFF8FAFC;
                 bgSurface     = 0xFFFFFFFF;
                 bgElevated    = 0xFFF1F5F9;
@@ -67,8 +81,40 @@ public class DesignTokens {
                 accentWarning = 0xFFB45309;
                 accentDanger  = 0xFFB91C1C;
                 chipFill      = 0xFFE2E8F0;
+            } else if (this.presetIndex == 2) {
+                // 2: UI/UX Pro Max Cyber Emerald Matrix Dark
+                bgCanvas      = 0xFF040D0A;
+                bgSurface     = 0xFF0B1C16;
+                bgElevated    = 0xFF122B22;
+                bgInput       = 0xFF07140F;
+                borderSubtle  = 0xFF1E4637;
+                borderFocus   = 0xFF34D399;
+                textPrimary   = 0xFFECFDF5;
+                textSecondary = 0xFFA7F3D0;
+                textMuted     = 0xFF6EE7B7;
+                accentPrimary = 0xFF059669;
+                accentSuccess = 0xFF10B981;
+                accentWarning = 0xFFD97706;
+                accentDanger  = 0xFFDC2626;
+                chipFill      = 0xFF143328;
+            } else if (this.presetIndex == 3) {
+                // 3: UI/UX Pro Max Nordic High-Contrast Studio Dark
+                bgCanvas      = 0xFF081021;
+                bgSurface     = 0xFF101D38;
+                bgElevated    = 0xFF17294D;
+                bgInput       = 0xFF0B1529;
+                borderSubtle  = 0xFF28416E;
+                borderFocus   = 0xFF38BDF8;
+                textPrimary   = 0xFFF0F9FF;
+                textSecondary = 0xFFBAE6FD;
+                textMuted     = 0xFF7DD3FC;
+                accentPrimary = 0xFF0284C7;
+                accentSuccess = 0xFF059669;
+                accentWarning = 0xFFD97706;
+                accentDanger  = 0xFFDC2626;
+                chipFill      = 0xFF1B3159;
             } else {
-                // Deep Obsidian-Slate Pro Dark Theme (WCAG AA >= 9:1 primary contrast)
+                // 0: UI/UX Pro Max AI-Native Indigo Obsidian Dark (#6366F1 + #10B981)
                 bgCanvas      = 0xFF070B14;
                 bgSurface     = 0xFF101726;
                 bgElevated    = 0xFF172136;
@@ -87,16 +133,42 @@ public class DesignTokens {
         }
     }
 
+    public static int getThemePreset(Context ctx) {
+        if (ctx == null) return 0;
+        SharedPreferences sp = ctx.getSharedPreferences(CognitiveMemory.PREFS_NAME, Context.MODE_PRIVATE);
+        if (sp.contains(KEY_PRO_MAX_PRESET)) {
+            return sp.getInt(KEY_PRO_MAX_PRESET, 0);
+        }
+        return sp.getBoolean(KEY_LIGHT_THEME, false) ? 1 : 0;
+    }
+
+    public static int cycleThemePreset(Context ctx) {
+        if (ctx == null) return 0;
+        int next = (getThemePreset(ctx) + 1) % PRO_MAX_PRESET_NAMES.length;
+        ctx.getSharedPreferences(CognitiveMemory.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_PRO_MAX_PRESET, next)
+                .putBoolean(KEY_LIGHT_THEME, next == 1)
+                .apply();
+        return next;
+    }
+
+    public static String getThemePresetName(Context ctx) {
+        int idx = getThemePreset(ctx);
+        return PRO_MAX_PRESET_NAMES[idx >= 0 && idx < PRO_MAX_PRESET_NAMES.length ? idx : 0];
+    }
+
     public static boolean isLightTheme(Context ctx) {
-        if (ctx == null) return false;
-        return ctx.getSharedPreferences(CognitiveMemory.PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_LIGHT_THEME, false);
+        return getThemePreset(ctx) == 1;
     }
 
     public static void setLightTheme(Context ctx, boolean light) {
         if (ctx == null) return;
         ctx.getSharedPreferences(CognitiveMemory.PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putBoolean(KEY_LIGHT_THEME, light).apply();
+                .edit()
+                .putBoolean(KEY_LIGHT_THEME, light)
+                .putInt(KEY_PRO_MAX_PRESET, light ? 1 : 0)
+                .apply();
     }
 
     public static boolean isOnboardingDone(Context ctx) {
@@ -112,7 +184,7 @@ public class DesignTokens {
     }
 
     public static Palette palette(Context ctx) {
-        return new Palette(isLightTheme(ctx));
+        return new Palette(getThemePreset(ctx));
     }
 
     public static int dp(Context ctx, int v) {

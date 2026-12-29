@@ -42,6 +42,7 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -133,7 +134,11 @@ public class SkyDiveService extends Service {
     private SpeechRecognizer speechRecognizer;
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
+    private volatile boolean ttsSpeaking = false;
+    private volatile String lastTtsUtteranceId = "";
     private volatile boolean sttListening = false;
+    private volatile boolean persistentConnected = false;
+    private volatile int sttErrorStreak = 0;
     private volatile boolean agentBusy = false;
     private volatile boolean taskCancelRequested = false;
 
@@ -190,7 +195,26 @@ public class SkyDiveService extends Service {
                         tts.setLanguage(Locale.getDefault());
                         ttsReady = true;
                     }
-                    tts.setSpeechRate(1.04f);
+                    tts.setSpeechRate(1.12f);
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String utteranceId) {
+                            ttsSpeaking = true;
+                        }
+                        @Override public void onDone(String utteranceId) {
+                            if (utteranceId == null || utteranceId.equals(lastTtsUtteranceId)) {
+                                ttsSpeaking = false;
+                                resumeListeningIfConnected(220);
+                            }
+                        }
+                        @Override @Deprecated public void onError(String utteranceId) {
+                            ttsSpeaking = false;
+                            resumeListeningIfConnected(250);
+                        }
+                        @Override public void onError(String utteranceId, int errorCode) {
+                            ttsSpeaking = false;
+                            resumeListeningIfConnected(250);
+                        }
+                    });
                 }
             });
         } catch (Throwable ignored) {
@@ -208,6 +232,8 @@ public class SkyDiveService extends Service {
                 .edit().putBoolean(CognitiveMemory.KEY_TTS_MUTED, next).apply();
         if (next && tts != null) {
             try { tts.stop(); } catch (Throwable ignored) {}
+            ttsSpeaking = false;
+            resumeListeningIfConnected(180);
         }
         refreshModeUi();
     }
@@ -218,13 +244,27 @@ public class SkyDiveService extends Service {
         String clean = GeminiClient.stripMarkdownForSpeech(withoutFooter, 900);
         if (clean.isEmpty()) return;
         try {
-            // Split into natural sentence chunks (<= 350 chars) for instant TTFA and 0 truncation
+            // Pause STT while speaking so the mic does not hear its own TTS voice
+            if (sttListening) {
+                sttListening = false;
+                mainHandler.post(() -> {
+                    if (speechRecognizer != null) {
+                        try { speechRecognizer.cancel(); } catch (Throwable ignored) {}
+                    }
+                });
+            }
             List<String> chunks = splitIntoSpeechChunks(clean, 340);
+            if (chunks.isEmpty()) return;
+            ttsSpeaking = true;
+            long batch = System.currentTimeMillis();
             for (int i = 0; i < chunks.size(); i++) {
+                String uid = "seventeen_" + batch + "_" + i;
+                if (i == chunks.size() - 1) lastTtsUtteranceId = uid;
                 int queueMode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-                tts.speak(chunks.get(i), queueMode, null, "seventeen_u_" + i);
+                tts.speak(chunks.get(i), queueMode, null, uid);
             }
         } catch (Throwable ignored) {
+            ttsSpeaking = false;
         }
     }
 
@@ -870,7 +910,7 @@ public class SkyDiveService extends Service {
         } catch (InterruptedException ignored) {
         }
         if (ghost) {
-            try { Thread.sleep(95); } catch (InterruptedException ignored) {}
+            try { Thread.sleep(45); } catch (InterruptedException ignored) {}
         }
     }
 
@@ -882,8 +922,8 @@ public class SkyDiveService extends Service {
     }
 
     private String getMode() {
-        String m = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_MODE, "ultra");
-        if (m == null || m.isEmpty()) return "ultra";
+        String m = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(KEY_MODE, "fast");
+        if (m == null || m.isEmpty()) return "fast";
         return m;
     }
 
@@ -892,6 +932,7 @@ public class SkyDiveService extends Service {
     }
 
     private void cycleIntelligenceMode() {
+        boolean wasConnected = persistentConnected;
         if (liveActive) stopLiveSession();
         String cur = getMode();
         String next;
@@ -902,6 +943,20 @@ public class SkyDiveService extends Service {
             default:      next = "ultra"; break;
         }
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putString(KEY_MODE, next).apply();
+        if (wasConnected) {
+            // Keep the user's connection open across mode switches.
+            if ("live".equals(next) && !AiOrchestrator.getEffectiveKey(this, "gemini").isEmpty()) {
+                sttListening = false;
+                mainHandler.post(() -> {
+                    if (speechRecognizer != null) {
+                        try { speechRecognizer.cancel(); } catch (Throwable ignored) {}
+                    }
+                    startLiveSession();
+                });
+            } else {
+                resumeListeningIfConnected(250);
+            }
+        }
         refreshModeUi();
     }
 
@@ -920,31 +975,31 @@ public class SkyDiveService extends Service {
                 sendOrStopBtn.setBackground(roundBg(0xFF2563EB, 0, 12));
             }
 
+            boolean connected = persistentConnected || liveActive;
+            int idleColor;
             if ("live".equals(mode)) {
                 modeChip.setText("🔴 Canlı");
                 modeChip.setTextColor(0xFFFECACA);
                 modeChip.setBackground(roundBg(0x44EF4444, 0xFFEF4444, 10));
-                micActionBtn.setText(liveActive ? "⏹ Bitir" : "🔴 Bağlan");
-                micActionBtn.setBackground(roundBg(liveActive ? 0xFFDC2626 : 0xFFD97706, 0, 12));
+                idleColor = 0xFFD97706;
             } else if ("fast".equals(mode)) {
                 modeChip.setText("⚡ Hızlı");
                 modeChip.setTextColor(0xFFFDE68A);
                 modeChip.setBackground(roundBg(0x33F59E0B, 0xFFF59E0B, 10));
-                micActionBtn.setText(sttListening ? "🛑 Dinliyor" : "🎙️ Konuş");
-                micActionBtn.setBackground(roundBg(sttListening ? 0xFFDC2626 : 0xFF059669, 0, 12));
+                idleColor = 0xFF059669;
             } else if ("eco".equals(mode)) {
                 modeChip.setText("🪙 Eko");
                 modeChip.setTextColor(0xFFA7F3D0);
                 modeChip.setBackground(roundBg(0x3310B981, 0xFF10B981, 10));
-                micActionBtn.setText(sttListening ? "🛑 Dinliyor" : "🎙️ Konuş");
-                micActionBtn.setBackground(roundBg(sttListening ? 0xFFDC2626 : 0xFF059669, 0, 12));
+                idleColor = 0xFF059669;
             } else {
                 modeChip.setText("🧠 Ultra");
                 modeChip.setTextColor(0xFFDDD6FE);
                 modeChip.setBackground(roundBg(0x447C3AED, 0xFF8B5CF6, 10));
-                micActionBtn.setText(sttListening ? "🛑 Dinliyor" : "🎙️ Konuş");
-                micActionBtn.setBackground(roundBg(sttListening ? 0xFFDC2626 : 0xFF7C3AED, 0, 12));
+                idleColor = 0xFF7C3AED;
             }
+            micActionBtn.setText(connected ? "⏹ Kapat" : "🟢 Bağlan");
+            micActionBtn.setBackground(roundBg(connected ? 0xFFDC2626 : idleColor, 0, 12));
         });
     }
 
@@ -1009,8 +1064,8 @@ public class SkyDiveService extends Service {
             state.rawBitmap = bmp;
             state.frameHash = ScreenPerception.computePerceptualHash(bmp);
 
-            int maxEdge = "eco".equals(mode) ? 864 : ("fast".equals(mode) ? 1152 : 1360);
-            int quality = "eco".equals(mode) ? 68 : ("fast".equals(mode) ? 80 : 85);
+            int maxEdge = "eco".equals(mode) ? 768 : ("fast".equals(mode) ? 896 : 1280);
+            int quality = "eco".equals(mode) ? 66 : ("fast".equals(mode) ? 72 : 82);
             boolean drawSom = CognitiveMemory.isSomOverlayEnabled(this);
 
             state.annotatedJpeg = ScreenPerception.encodeAnnotatedJpeg(
@@ -1051,13 +1106,60 @@ public class SkyDiveService extends Service {
     }
 
     private void onMicButtonClicked() {
-        if ("live".equals(getMode())) {
-            if (liveActive) stopLiveSession();
-            else startLiveSession();
-        } else {
-            if (sttListening) stopSttListening();
-            else startSttListening();
+        if (persistentConnected || liveActive || sttListening) disconnectPersistent();
+        else connectPersistent();
+    }
+
+    /** 🟢 Bağlan: stays connected (live WS or continuous STT loop) until the user taps ⏹ Kapat. */
+    private void connectPersistent() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            setReplyText("⚠️ Mikrofon izni verilmemiş! 17 uygulamasından izin verin.");
+            return;
         }
+        persistentConnected = true;
+        sttErrorStreak = 0;
+        setStatus("🎙️ Bağlı · Dinliyor...", "🎙️ 17");
+        setReplyText("🟢 Bağlandı. İstediğiniz kadar konuşun — siz ⏹ Kapat'a basana kadar kapanmaz.");
+        if ("live".equals(getMode()) && !AiOrchestrator.getEffectiveKey(this, "gemini").isEmpty()) {
+            startLiveSession();
+        } else {
+            resumeListeningIfConnected(60);
+        }
+        refreshModeUi();
+    }
+
+    private void disconnectPersistent() {
+        persistentConnected = false;
+        if (liveActive) stopLiveSession();
+        sttListening = false;
+        mainHandler.post(() -> {
+            if (speechRecognizer != null) {
+                try { speechRecognizer.cancel(); } catch (Throwable ignored) {}
+                try { speechRecognizer.destroy(); } catch (Throwable ignored) {}
+                speechRecognizer = null;
+            }
+            if (tts != null) {
+                try { tts.stop(); } catch (Throwable ignored) {}
+            }
+            ttsSpeaking = false;
+            setStatus("🟢 17 Hazır", "🟢 17");
+            refreshModeUi();
+        });
+    }
+
+    /** Re-arms the microphone if the user is still connected and nothing else is talking/working. */
+    private void resumeListeningIfConnected(long delayMs) {
+        mainHandler.postDelayed(() -> {
+            if (persistentConnected && !agentBusy && !ttsSpeaking && !sttListening && !liveActive) {
+                startSttListening();
+            }
+        }, delayMs);
+    }
+
+    private static boolean isVoiceDisconnectCommand(String raw) {
+        String n = SkyDiveAccessibilityService.normalizeTurkish(raw == null ? "" : raw).trim();
+        return n.equals("baglantiyi kes") || n.equals("baglantiyi kapat") || n.equals("dinlemeyi kapat")
+                || n.equals("dinlemeyi durdur") || n.equals("dinlemeyi birak");
     }
 
     private void submitTypedPrompt() {
@@ -1080,16 +1182,19 @@ public class SkyDiveService extends Service {
     }
 
     private void startSttListening() {
-        if (agentBusy) {
+        if (agentBusy && !persistentConnected) {
             cancelActiveTask();
         }
+        if (agentBusy || ttsSpeaking) return; // will be re-armed after task/TTS completes
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             setReplyText("⚠️ Mikrofon izni verilmemiş! 17 uygulamasından izin verin.");
+            persistentConnected = false;
+            refreshModeUi();
             return;
         }
+        sttListening = true;
         mainHandler.post(() -> {
             try {
-                if (tts != null) tts.stop();
                 if (speechRecognizer != null) {
                     try { speechRecognizer.destroy(); } catch (Throwable ignored) {}
                     speechRecognizer = null;
@@ -1099,7 +1204,7 @@ public class SkyDiveService extends Service {
                     @Override
                     public void onReadyForSpeech(Bundle params) {
                         sttListening = true;
-                        setStatus("🎙️ Dinliyorum...", "🎙️ 17");
+                        setStatus(persistentConnected ? "🎙️ Bağlı · Dinliyor..." : "🎙️ Dinliyorum...", "🎙️ 17");
                         refreshModeUi();
                     }
 
@@ -1109,13 +1214,31 @@ public class SkyDiveService extends Service {
 
                     @Override
                     public void onEndOfSpeech() {
-                        sttListening = false;
-                        refreshModeUi();
+                        if (!persistentConnected) {
+                            sttListening = false;
+                            refreshModeUi();
+                        }
                     }
 
                     @Override
                     public void onError(int error) {
                         sttListening = false;
+                        if (persistentConnected && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            // Never close on silence/no-match/busy — silently re-arm.
+                            boolean net = error == SpeechRecognizer.ERROR_NETWORK
+                                    || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                                    || error == SpeechRecognizer.ERROR_SERVER;
+                            if (net || error == SpeechRecognizer.ERROR_CLIENT) sttErrorStreak++;
+                            else sttErrorStreak = 0;
+                            if (net && sttErrorStreak >= 2) {
+                                setReplyText(humanizeSpeechError(error) + " (bağlantı açık, tekrar deniyorum)");
+                            }
+                            long delay = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 400L
+                                    : (net ? Math.min(3000L, 700L * sttErrorStreak) : 150L);
+                            resumeListeningIfConnected(delay);
+                            return;
+                        }
+                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) persistentConnected = false;
                         setStatus("🟢 17 Hazır", "🟢 17");
                         refreshModeUi();
                         setReplyText(humanizeSpeechError(error));
@@ -1124,11 +1247,19 @@ public class SkyDiveService extends Service {
                     @Override
                     public void onResults(Bundle results) {
                         sttListening = false;
-                        refreshModeUi();
+                        sttErrorStreak = 0;
                         ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                        if (matches != null && !matches.isEmpty()) {
-                            runCognitiveTask(matches.get(0));
+                        String heard = (matches != null && !matches.isEmpty() && matches.get(0) != null)
+                                ? matches.get(0).trim() : "";
+                        if (persistentConnected && isVoiceDisconnectCommand(heard)) {
+                            disconnectPersistent();
+                            return;
                         }
+                        refreshModeUi();
+                        if (!heard.isEmpty()) {
+                            runCognitiveTask(heard);
+                        }
+                        resumeListeningIfConnected(250); // no-op while busy; finally{} re-arms after task
                     }
 
                     @Override
@@ -1147,9 +1278,20 @@ public class SkyDiveService extends Service {
                 recIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
                 recIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
                 recIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                // Allow long sentences / natural pauses without cutting the user off.
+                recIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
+                recIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L);
                 speechRecognizer.startListening(recIntent);
             } catch (Throwable e) {
                 sttListening = false;
+                if (persistentConnected) {
+                    sttErrorStreak++;
+                    if (sttErrorStreak < 6) {
+                        resumeListeningIfConnected(800L);
+                        return;
+                    }
+                    persistentConnected = false;
+                }
                 refreshModeUi();
                 setReplyText("Ses tanıma başlatılamadı: " + e.getMessage());
             }
@@ -1210,6 +1352,26 @@ public class SkyDiveService extends Service {
 
             try {
                 long sessionId = DatabaseHelper.getInstance(SkyDiveService.this).getActiveSessionId();
+
+                GeminiClient.AgentStep reflex = AiOrchestrator.tryInstantReflexStep(userPrompt);
+                if (reflex != null && ("open".equals(reflex.act) || SkyDiveAccessibilityService.getInstance() != null)) {
+                    SkyDiveAccessibilityService racc = SkyDiveAccessibilityService.getInstance();
+                    ScreenPerception.UiSnapshot rsnap = racc != null ? racc.captureUiSnapshot(screenWidth, screenHeight) : null;
+                    long rStart = System.currentTimeMillis();
+                    String rRes = executePrecisionAction(rsnap, reflex);
+                    DatabaseHelper.getInstance(SkyDiveService.this).logToolCall(
+                            sessionId, "reflex:" + reflex.act, reflex.text, rRes, "OK",
+                            System.currentTimeMillis() - rStart);
+                    if (!rRes.endsWith("bulunamadı") && !rRes.endsWith("başarısız")) {
+                        finalAnswerForMemory = "⚡ " + reflex.display + " → " + rRes;
+                        setReplyText("🗣️ Siz: " + userPrompt + "\n\n" + finalAnswerForMemory);
+                        speakOut(reflex.say);
+                        CognitiveMemory.addTurn("user", userPrompt);
+                        CognitiveMemory.addTurn("model", finalAnswerForMemory);
+                        setStatus("🟢 17 Hazır", "🟢 17");
+                        return;
+                    }
+                }
 
                 for (int stepIdx = 1; stepIdx <= 12; stepIdx++) {
                     if (taskCancelRequested) break;
@@ -1342,7 +1504,7 @@ public class SkyDiveService extends Service {
                         break;
                     }
 
-                    waitForUiTransition(prevTreeSig, "open".equals(step.act) ? 2000L : 1450L);
+                    waitForUiTransition(prevTreeSig, "open".equals(step.act) ? 1400L : 900L);
                 }
 
                 if (!taskCancelRequested) {
@@ -1368,6 +1530,7 @@ public class SkyDiveService extends Service {
                     });
                 }
                 refreshModeUi();
+                resumeListeningIfConnected(350);
             }
         }, "seventeen-ai-orchestrator").start();
     }
@@ -1375,18 +1538,18 @@ public class SkyDiveService extends Service {
     private void waitForUiTransition(long oldTreeSig, long maxWaitMs) {
         long start = System.currentTimeMillis();
         try {
-            Thread.sleep(360);
+            Thread.sleep(180);
             SkyDiveAccessibilityService acc = SkyDiveAccessibilityService.getInstance();
             while (!taskCancelRequested && (System.currentTimeMillis() - start) < maxWaitMs) {
                 if (acc != null) {
                     ScreenPerception.UiSnapshot cur = acc.captureUiSnapshot(screenWidth, screenHeight);
                     if (cur.treeSignature != oldTreeSig) {
-                        // Give animations 250ms to finish settling after tree change
-                        Thread.sleep(250);
+                        // Give animations 120ms to finish settling after tree change
+                        Thread.sleep(120);
                         return;
                     }
                 }
-                Thread.sleep(240);
+                Thread.sleep(120);
             }
         } catch (InterruptedException ignored) {
         }
@@ -1461,7 +1624,7 @@ public class SkyDiveService extends Service {
                         px1 = screenWidth * 0.5f; py1 = screenHeight * 0.28f;
                         px2 = screenWidth * 0.5f; py2 = screenHeight * 0.78f;
                     }
-                    return acc.performSwipe(px1, py1, px2, py2, 340L, screenWidth, screenHeight)
+                    return acc.performSwipe(px1, py1, px2, py2, 210L, screenWidth, screenHeight)
                             ? "kaydırıldı" : "kaydırma başarısız";
                 case "type":
                     return acc.performSmartType(this, snap, step.targetId, step.text, step.clearFirst, step.pressEnter)
@@ -1485,6 +1648,10 @@ public class SkyDiveService extends Service {
 
     private void startLiveSession() {
         String apiKey = AiOrchestrator.getEffectiveKey(this, "gemini");
+        if (apiKey.isEmpty() && persistentConnected) {
+            resumeListeningIfConnected(100);
+            return;
+        }
         if (apiKey.isEmpty()) {
             setReplyText("ℹ️ Canlı çift yönlü WebSocket ses akışı Gemini Live anahtarı (AIza...) gerektirir.\n• NVIDIA NIM (nvapi-...) anahtarınızla sesli konuşmak için üstteki mod çipine dokunup 🧠 Ultra veya ⚡ Hızlı moduna geçin ve 🎙️ Konuş butonunu kullanın.");
             return;
@@ -1569,6 +1736,11 @@ public class SkyDiveService extends Service {
             public void onDisconnected(String reason) {
                 boolean wasActive = liveActive;
                 stopLiveSession();
+                if (persistentConnected) {
+                    setReplyText("ℹ️ Canlı model yanıt vermedi (" + reason + ") → sürekli dinlemeye geçildi. Bağlantı açık, konuşmaya devam edin.");
+                    resumeListeningIfConnected(300);
+                    return;
+                }
                 if (wasActive) {
                     setStatus("🟢 17 Hazır", "🟢 17");
                     setReplyText("Canlı oturum kapandı: " + reason);
@@ -1814,6 +1986,8 @@ public class SkyDiveService extends Service {
 
     @Override
     public void onDestroy() {
+        persistentConnected = false;
+        ttsSpeaking = false;
         taskCancelRequested = true;
         stopLiveSession();
         stopSttListening();

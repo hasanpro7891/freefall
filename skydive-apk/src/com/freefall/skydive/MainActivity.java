@@ -650,7 +650,7 @@ public class MainActivity extends Activity {
         chatSendOrStopBtn.setBackground(DesignTokens.surfaceDrawable(this, pal.accentDanger, 0, DesignTokens.RADIUS_MD));
 
         final String mode = getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE)
-                .getString(SkyDiveService.KEY_MODE, "ultra");
+                .getString(SkyDiveService.KEY_MODE, "fast");
         final long sessionId = DatabaseHelper.getInstance(this).getActiveSessionId();
 
         new Thread(() -> {
@@ -660,7 +660,7 @@ public class MainActivity extends Activity {
                 AiOrchestrator.OrchestratorResult res = AiOrchestrator.orchestrateTurn(
                         MainActivity.this,
                         sessionId,
-                        "live".equals(mode) ? "ultra" : mode,
+                        "live".equals(mode) ? "fast" : mode,
                         prompt,
                         new ArrayList<>(),
                         "",
@@ -1143,7 +1143,7 @@ public class MainActivity extends Activity {
         m1.rightMargin = dp(6);
         r1.addView(ultraModeBtn, m1);
 
-        fastModeBtn = makeModeTile("⚡ Hızlı Zeka\n(Dengeli & Seri)", () -> selectMode("fast"));
+        fastModeBtn = makeModeTile("⚡ Turbo Hız\n(Varsayılan)", () -> selectMode("fast"));
         r1.addView(fastModeBtn, new LinearLayout.LayoutParams(0, dp(56), 1f));
         modeCard.addView(r1, topMarginLp(8));
 
@@ -1609,11 +1609,12 @@ public class MainActivity extends Activity {
 
     private void ensureDefaultConfig() {
         SharedPreferences sp = getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE);
-        if (!sp.contains("upgraded_v3_17_defaults")) {
+        if (!sp.contains("upgraded_v5_turbo_connect")) {
             sp.edit()
-                    .putString(SkyDiveService.KEY_MODE, "ultra")
+                    .putString(SkyDiveService.KEY_MODE, "fast")
                     .putBoolean(AiOrchestrator.KEY_AUTO_BEST_MODEL, true)
                     .putBoolean("upgraded_v3_17_defaults", true)
+                    .putBoolean("upgraded_v5_turbo_connect", true)
                     .apply();
         }
     }
@@ -1627,7 +1628,7 @@ public class MainActivity extends Activity {
     private void refreshModeButtons() {
         if (ultraModeBtn == null) return;
         String m = getSharedPreferences(SkyDiveService.PREFS_NAME, MODE_PRIVATE)
-                .getString(SkyDiveService.KEY_MODE, "ultra");
+                .getString(SkyDiveService.KEY_MODE, "fast");
         styleModeTile(ultraModeBtn, "ultra".equals(m), pal.accentPrimary);
         styleModeTile(fastModeBtn, "fast".equals(m), pal.accentWarning);
         styleModeTile(liveModeBtn, "live".equals(m), pal.accentDanger);
@@ -1714,6 +1715,11 @@ public class MainActivity extends Activity {
                 svc.putExtra(SkyDiveService.EXTRA_RESULT_DATA, data);
                 startForegroundService(svc);
                 // Keep Activity in TOP foreground state for 380ms so Android 14/15 startForeground() completes cleanly
+                headerModelBtn.postDelayed(() -> moveTaskToBack(true), 380L);
+            } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                // Still launch floating HUD with microphone + Accessibility UI tree even if screen share was cancelled
+                startForegroundService(new Intent(this, SkyDiveService.class));
+                Toast.makeText(this, "17 yüzen pencere başlatıldı (ekran görüntüsü Erişilebilirlik üzerinden okunur).", Toast.LENGTH_LONG).show();
                 headerModelBtn.postDelayed(() -> moveTaskToBack(true), 380L);
             } else {
                 Toast.makeText(this, "Ekran paylaşımı iptal edildi. Uygulama içi 'Asistan' sekmesini kullanmaya devam edebilirsiniz.", Toast.LENGTH_LONG).show();

@@ -40,45 +40,45 @@ public class GeminiClient {
     private static final String WS_HOST = "generativelanguage.googleapis.com";
     private static final String WS_PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
-    // Ranked highest-intelligence frontier models first (Dec 2026)
+    // Ranked frontier + universally available AI Studio models (Dec 2026, zero retired IDs)
     public static final String[] ULTRA_MODELS = {
             "gemini-4-carbon",
             "gemini-4-neon",
-            "gemini-4-argon",
             "gemini-helium",
             "gemini-4-hydrogen",
-            "gemini-3.1-pro-preview",
-            "gemini-3-pro-preview",
-            "gemini-3.8-flash",
-            "gemini-3.6-flash",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
             "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite"
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash-lite"
     };
 
     public static final String[] FAST_MODELS = {
-            "gemini-4-neon",
             "gemini-helium",
+            "gemini-4-neon",
             "gemini-4-hydrogen",
-            "gemini-4-argon",
-            "gemini-3.8-flash",
-            "gemini-3.6-flash",
-            "gemini-4-carbon",
+            "gemini-2.5-flash",
             "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite"
+            "gemini-3.1-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-4-carbon",
+            "gemini-2.5-pro"
     };
 
     public static final String[] ECO_MODELS = {
             "gemini-helium",
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
-            "gemini-3.6-flash",
-            "gemini-4-hydrogen",
-            "gemini-3.8-flash"
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-4-hydrogen"
     };
 
     public static final String[] LIVE_MODELS = {
             "gemini-live-1",
-            "gemini-4-live"
+            "gemini-4-live",
+            "gemini-2.5-flash-native-audio-preview-12-2025",
+            "gemini-2.0-flash-live-001"
     };
 
     private static volatile List<String> cachedAvailableGenModels = new ArrayList<>();
@@ -125,8 +125,8 @@ public class GeminiClient {
             URL url = URI.create(REST_BASE + "/models?pageSize=100").toURL();
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
             int code = conn.getResponseCode();
             String body = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
@@ -164,7 +164,12 @@ public class GeminiClient {
             }
             CognitiveMemory.clearAllCooldowns();
 
-            // Order discovered models with frontier models first
+            // Order discovered models with fast & frontier models prioritized
+            for (String pref : FAST_MODELS) {
+                if (genModels.contains(pref) && !res.allVisionModels.contains(pref)) {
+                    res.allVisionModels.add(pref);
+                }
+            }
             for (String pref : ULTRA_MODELS) {
                 if (genModels.contains(pref) && !res.allVisionModels.contains(pref)) {
                     res.allVisionModels.add(pref);
@@ -178,12 +183,14 @@ public class GeminiClient {
 
             res.ultraModel = pickBest(ULTRA_MODELS, genModels, "gemini-4-neon");
             res.fastModel = pickBest(FAST_MODELS, genModels, "gemini-helium");
-            res.liveModel = pickBest(LIVE_MODELS, bidiModels, "gemini-live-1");
-            cachedLiveModel = res.liveModel;
+            res.liveModel = pickBest(LIVE_MODELS, bidiModels, bidiModels.isEmpty() ? "" : bidiModels.get(0));
+            if (res.liveModel != null && !res.liveModel.isEmpty()) {
+                cachedLiveModel = res.liveModel;
+            }
             res.ok = true;
-            res.message = "Ultra Beyin: " + res.ultraModel
-                    + " | Hızlı: " + res.fastModel
-                    + " | Canlı: " + res.liveModel
+            res.message = "Hızlı: " + res.fastModel
+                    + " | Ultra: " + res.ultraModel
+                    + " | Canlı: " + (res.liveModel == null || res.liveModel.isEmpty() ? "STT-Sürekli" : res.liveModel)
                     + " (" + res.allVisionModels.size() + " model aktif)";
             return res;
         } catch (Exception e) {
@@ -197,8 +204,11 @@ public class GeminiClient {
 
     private static boolean isGeneralMultimodalModel(String name) {
         String low = name.toLowerCase(Locale.ROOT);
-        return !low.contains("tts")
+        return low.startsWith("gemini-")
+                && !low.contains("tts")
                 && !low.contains("image")
+                && !low.contains("imagen")
+                && !low.contains("veo")
                 && !low.contains("banana")
                 && !low.contains("embedding")
                 && !low.contains("transcribe")
@@ -207,6 +217,8 @@ public class GeminiClient {
                 && !low.contains("omni")
                 && !low.contains("genie")
                 && !low.contains("aqa")
+                && !low.contains("live")
+                && !low.contains("native-audio")
                 && !low.contains("bisheng");
     }
 
@@ -215,7 +227,9 @@ public class GeminiClient {
             if (available.contains(p)) return p;
         }
         for (String a : available) {
-            if (a.startsWith("gemini-4") || a.contains("helium") || a.startsWith("gemini-3")) return a;
+            if (a.startsWith("gemini-4") || a.contains("helium") || a.startsWith("gemini-3") || a.startsWith("gemini-2.5")) {
+                return a;
+            }
         }
         return available.isEmpty() ? fallback : available.get(0);
     }
@@ -551,9 +565,10 @@ public class GeminiClient {
         contents.put(new JSONObject().put("role", "user").put("parts", userParts));
         payload.put("contents", contents);
 
+        boolean ultraMode = "ultra".equals(mode);
         JSONObject genCfg = new JSONObject()
                 .put("temperature", 0.2)
-                .put("maxOutputTokens", 16384);
+                .put("maxOutputTokens", ultraMode ? 8192 : 2048);
 
         JSONObject thinkingCfg = buildThinkingConfigForModel(model, mode);
         if (thinkingCfg != null) {
@@ -562,33 +577,31 @@ public class GeminiClient {
 
         if (enableWebSearch) {
             JSONArray tools = new JSONArray()
-                    .put(new JSONObject().put("google_search", new JSONObject()))
-                    .put(new JSONObject().put("url_context", new JSONObject()));
+                    .put(new JSONObject().put("google_search", new JSONObject()));
+            if (ultraMode) {
+                tools.put(new JSONObject().put("url_context", new JSONObject()));
+            }
             payload.put("tools", tools);
         } else {
             genCfg.put("responseMimeType", "application/json");
         }
         payload.put("generationConfig", genCfg);
 
-        String rawResp = postWithSmartFallback(apiKey, model, payload);
+        String rawResp = postWithSmartFallback(apiKey, model, payload, ultraMode);
         return parseGenerateContentResponse(rawResp);
     }
 
     private static JSONObject buildThinkingConfigForModel(String model, String mode) throws Exception {
         String low = model.toLowerCase(Locale.ROOT);
-        if (low.contains("helium")) {
-            // Helium uses dynamic thinking automatically; let it allocate optimal depth or set level
-            String lvl = "eco".equals(mode) ? "low" : ("fast".equals(mode) ? "medium" : "high");
-            return new JSONObject().put("thinkingLevel", lvl).put("includeThoughts", true);
+        boolean ultra = "ultra".equals(mode);
+        if (low.contains("helium") || low.startsWith("gemini-4") || low.startsWith("gemini-3")) {
+            // Fast/eco: LOW thinking, no thought streaming -> 60-80% faster time-to-first-token
+            JSONObject tc = new JSONObject().put("thinkingLevel", ultra ? "high" : "low");
+            if (ultra) tc.put("includeThoughts", true);
+            return tc;
         }
-        if (low.startsWith("gemini-4") || low.contains("3.8") || low.contains("pro")) {
-            // Gemini 4 & 3.8 & Pro support low, medium, high (never minimal or thinkingBudget)
-            String lvl = "eco".equals(mode) ? "low" : ("fast".equals(mode) ? "medium" : "high");
-            return new JSONObject().put("thinkingLevel", lvl).put("includeThoughts", true);
-        }
-        if (low.startsWith("gemini-3")) {
-            String lvl = "eco".equals(mode) ? "low" : ("fast".equals(mode) ? "medium" : "high");
-            return new JSONObject().put("thinkingLevel", lvl).put("includeThoughts", true);
+        if (low.startsWith("gemini-2.5-flash") && !ultra) {
+            return new JSONObject().put("thinkingBudget", 0);
         }
         return null;
     }
@@ -599,31 +612,35 @@ public class GeminiClient {
      * Stage 2: Drop url_context & includeThoughts (keep google_search + thinkingLevel)
      * Stage 3: Drop thinkingConfig & tools, enforce pure responseMimeType="application/json"
      */
-    private static String postWithSmartFallback(String apiKey, String model, JSONObject payload) throws Exception {
+    private static String postWithSmartFallback(String apiKey, String model, JSONObject payload, boolean ultra) throws Exception {
+        int connectMs = ultra ? 12000 : 7000;
+        int readMs = ultra ? 60000 : (payload.has("tools") ? 30000 : 22000);
         try {
-            return postGenerate(apiKey, model, payload.toString());
+            return postGenerate(apiKey, model, payload.toString(), connectMs, readMs);
         } catch (HttpStatusException e1) {
             if (e1.code != 400) throw e1;
-
-            // Stage 2 fallback: simplify tools to google_search only & drop includeThoughts
-            boolean modifiedStage2 = false;
-            if (payload.has("tools")) {
-                payload.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
-                modifiedStage2 = true;
-            }
             JSONObject gen = payload.optJSONObject("generationConfig");
-            if (gen != null && gen.has("thinkingConfig")) {
-                JSONObject tc = gen.optJSONObject("thinkingConfig");
-                if (tc != null && tc.has("includeThoughts")) {
-                    tc.remove("includeThoughts");
+
+            if (ultra) {
+                // Stage 2 fallback: simplify tools to google_search only & drop includeThoughts
+                boolean modifiedStage2 = false;
+                if (payload.has("tools")) {
+                    payload.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
                     modifiedStage2 = true;
                 }
-            }
-            if (modifiedStage2) {
-                try {
-                    return postGenerate(apiKey, model, payload.toString());
-                } catch (HttpStatusException e2) {
-                    if (e2.code != 400) throw e2;
+                if (gen != null && gen.has("thinkingConfig")) {
+                    JSONObject tc = gen.optJSONObject("thinkingConfig");
+                    if (tc != null && tc.has("includeThoughts")) {
+                        tc.remove("includeThoughts");
+                        modifiedStage2 = true;
+                    }
+                }
+                if (modifiedStage2) {
+                    try {
+                        return postGenerate(apiKey, model, payload.toString(), connectMs, readMs);
+                    } catch (HttpStatusException e2) {
+                        if (e2.code != 400) throw e2;
+                    }
                 }
             }
 
@@ -633,19 +650,19 @@ public class GeminiClient {
                 gen.put("responseMimeType", "application/json");
             }
             payload.remove("tools");
-            return postGenerate(apiKey, model, payload.toString());
+            return postGenerate(apiKey, model, payload.toString(), connectMs, readMs);
         }
     }
 
-    private static String postGenerate(String apiKey, String model, String jsonBody) throws Exception {
+    private static String postGenerate(String apiKey, String model, String jsonBody, int connectMs, int readMs) throws Exception {
         String cleanModel = model.replace("models/", "");
         URL url = URI.create(REST_BASE + "/models/" + cleanModel + ":generateContent").toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         try {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(75000); // Deep reasoning + Google Search can take 10-35s on hard queries
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("x-goog-api-key", apiKey.trim());
             byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
@@ -955,11 +972,13 @@ public class GeminiClient {
                 if (!modelsToTry.contains(m)) modelsToTry.add(m);
             }
 
-            int reconnectCount = 0;
             String lastErr = "Canlı bağlantı kurulamadı.";
             boolean queriedDiscovery = false;
+            int consecutiveFailures = 0;
 
-            while (running && reconnectCount < 5) {
+            // Runs until the USER presses Kapat (stop() -> running=false). GoAway, 120s idle (WS 1008),
+            // network drops: all auto-reconnect silently with resumption handle.
+            while (running) {
                 boolean connectedAtLeastOnce = false;
                 for (String model : modelsToTry) {
                     if (!running) return;
@@ -981,6 +1000,9 @@ public class GeminiClient {
                                 connectedAtLeastOnce = true;
                                 break;
                             }
+                            if (lastErr.contains("resum") || lastErr.contains("handle")) {
+                                resumptionHandle = null; // stale handle -> fresh session next try
+                            }
                         }
                     }
                     if (connectedAtLeastOnce) break;
@@ -988,19 +1010,26 @@ public class GeminiClient {
 
                 if (!running) return;
                 if (connectedAtLeastOnce) {
-                    reconnectCount++;
-                    try { Thread.sleep(1000); } catch (InterruptedException ie) { break; }
-                } else if (!queriedDiscovery) {
+                    consecutiveFailures = 0;
+                    try { Thread.sleep(250); } catch (InterruptedException ie) { break; }
+                    continue;
+                }
+                consecutiveFailures++;
+                if (!queriedDiscovery) {
                     queriedDiscovery = true;
                     KeyCheckResult kc = verifyKey(apiKey);
-                    if (kc.ok && kc.liveModel != null && !modelsToTry.contains(kc.liveModel)) {
+                    if (kc.ok && kc.liveModel != null && !kc.liveModel.isEmpty() && !modelsToTry.contains(kc.liveModel)) {
                         modelsToTry.add(0, kc.liveModel);
                         continue;
                     }
-                    break;
-                } else {
+                }
+                // Hard failure (no Live model on this key / auth error) -> hand over to STT fallback
+                if (consecutiveFailures >= 3 && !lastErr.startsWith("WS 1011") && !lastErr.contains("timed out")
+                        && !lastErr.contains("Unable to resolve") && !lastErr.contains("reset")) {
                     break;
                 }
+                long backoff = Math.min(2500L, 400L * consecutiveFailures);
+                try { Thread.sleep(backoff); } catch (InterruptedException ie) { break; }
             }
 
             if (running) {
@@ -1076,11 +1105,11 @@ public class GeminiClient {
                     .put("activityHandling", "START_OF_ACTIVITY_INTERRUPTS"));
             setup.put("contextWindowCompression", new JSONObject().put("slidingWindow", new JSONObject()));
 
-            JSONObject resumption = new JSONObject();
             if (resumptionHandle != null && !resumptionHandle.isEmpty()) {
-                resumption.put("handle", resumptionHandle);
+                setup.put("sessionResumption", new JSONObject().put("handle", resumptionHandle));
+            } else if (enhanced) {
+                setup.put("sessionResumption", new JSONObject());
             }
-            setup.put("sessionResumption", resumption);
 
             String sysText = "Sen **17** canlı sesli ve ekran gören AI-first süper zeka sistemisin. "
                     + "Selamlama, dolgu ve yağcılık yapmadan doğrudan ilk cümlede kesin Türkçe sonucu söyle. "

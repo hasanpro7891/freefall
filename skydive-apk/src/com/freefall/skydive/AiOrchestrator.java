@@ -522,6 +522,31 @@ public class AiOrchestrator {
         return ordered;
     }
 
+    private static volatile boolean autoDiscoveredGemini = false;
+    private static volatile boolean autoDiscoveredNvidia = false;
+
+    private static void ensureAutoDiscoveredModels(Context ctx) {
+        if (ctx == null) return;
+        try {
+            String gemKey = getEffectiveKey(ctx, "gemini");
+            if (!gemKey.isEmpty() && !autoDiscoveredGemini && CognitiveMemory.getDiscoveredModels(ctx).isEmpty()) {
+                autoDiscoveredGemini = true;
+                GeminiClient.KeyCheckResult r = GeminiClient.verifyKey(gemKey);
+                if (r.ok && !r.allVisionModels.isEmpty()) {
+                    CognitiveMemory.saveDiscoveredModels(ctx, r.allVisionModels);
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            String nvKey = getEffectiveKey(ctx, "nvidia");
+            if (!nvKey.isEmpty() && !autoDiscoveredNvidia
+                    && cachedNvidiaModels.isEmpty() && loadCsvPref(ctx, KEY_DISCOVERED_NVIDIA).isEmpty()) {
+                autoDiscoveredNvidia = true;
+                verifyNvidiaKey(ctx, nvKey);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     public static List<ModelRoute> listAllConfiguredRoutes(Context ctx) {
         List<ModelRoute> list = new ArrayList<>();
 
@@ -602,14 +627,22 @@ public class AiOrchestrator {
         if (needsVision && !r.supportsVision) {
             s -= 18; // Still usable via Set-of-Mark UI Tree text, but prefer true VLMs first!
         }
+        String low = r.modelId.toLowerCase(Locale.ROOT);
         if ("fast".equals(mode)) {
-            if (r.modelId.contains("neon") || r.modelId.contains("helium")
-                    || r.modelId.contains("nano") || r.modelId.contains("flash") || r.modelId.contains("mini")) {
-                s += 9;
+            if (low.contains("helium") || low.contains("neon") || low.contains("2.5-flash")
+                    || low.contains("nano-12b-v2-vl") || low.contains("11b-vision")
+                    || low.contains("llama-3.3-70b") || low.contains("qwen2.5-vl-72b")
+                    || low.contains("flash") || low.contains("mini")) {
+                s += 14;
+            }
+            if (low.contains("helium")) s += 4;
+            if (low.contains("397b") || low.contains("120b") || low.contains("235b")
+                    || low.contains("deepseek-r1") || low.contains("kimi") || low.contains("carbon")) {
+                s -= 10;
             }
         } else if ("eco".equals(mode)) {
-            if (r.modelId.contains("lite") || r.modelId.contains("helium")
-                    || r.modelId.contains("nano") || r.modelId.contains("11b") || r.modelId.contains("mini")) {
+            if (low.contains("lite") || low.contains("helium")
+                    || low.contains("nano") || low.contains("11b") || low.contains("mini")) {
                 s += 18;
             }
         }
@@ -620,15 +653,88 @@ public class AiOrchestrator {
         String low = m.toLowerCase(Locale.ROOT);
         if (low.contains("gemini-4-carbon")) return 100;
         if (low.contains("gemini-4-neon")) return 98;
-        if (low.contains("gemini-4-argon")) return 96;
-        if (low.contains("gemini-helium")) return 94;
+        if (low.contains("gemini-helium")) return 95;
         if (low.contains("gemini-4-hydrogen")) return 93;
-        if (low.contains("pro")) return 91;
-        if (low.contains("3.8-flash")) return 89;
-        if (low.contains("3.6-flash")) return 86;
+        if (low.contains("2.5-pro")) return 90;
+        if (low.contains("pro")) return 89;
+        if (low.contains("2.5-flash-lite")) return 78;
+        if (low.contains("2.5-flash")) return 86;
         if (low.contains("3.5-flash-lite")) return 82;
         if (low.contains("3.1-flash-lite")) return 79;
         return 80;
+    }
+
+    /**
+     * Sub-5ms local reflex layer for unambiguous single-intent Turkish voice/text commands.
+     * Bypasses LLM round-trip for instant physical phone control.
+     */
+    public static GeminiClient.AgentStep tryInstantReflexStep(String rawPrompt) {
+        if (rawPrompt == null) return null;
+        String trimmed = rawPrompt.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 48) return null;
+        String n = SkyDiveAccessibilityService.normalizeTurkish(trimmed)
+                .replaceAll("[?!.,]+$", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (n.isEmpty() || n.contains(" ve ") || n.contains(" sonra ") || n.contains(" yaz") || n.contains(" gonder")) {
+            return null;
+        }
+        GeminiClient.AgentStep step = new GeminiClient.AgentStep();
+        step.done = true;
+        if (n.equals("geri") || n.equals("geri git") || n.equals("geri don") || n.equals("geriye git")) {
+            step.act = "back";
+            step.say = "Geri.";
+            step.display = "Geri gidildi";
+            return step;
+        }
+        if (n.equals("ana ekran") || n.equals("ana ekrana don") || n.equals("ana ekrana git") || n.equals("ev")) {
+            step.act = "home";
+            step.say = "Ana ekran.";
+            step.display = "Ana ekrana dönüldü";
+            return step;
+        }
+        if (n.equals("asagi kaydir") || n.equals("asagi in") || n.equals("kaydir")) {
+            step.act = "scroll_down";
+            step.say = "Kaydırdım.";
+            step.display = "Aşağı kaydırıldı";
+            return step;
+        }
+        if (n.equals("yukari kaydir") || n.equals("yukari cik")) {
+            step.act = "scroll_up";
+            step.say = "Yukarı kaydırdım.";
+            step.display = "Yukarı kaydırıldı";
+            return step;
+        }
+        if (n.equals("bildirimler") || n.equals("bildirimleri ac") || n.equals("bildirim paneli")) {
+            step.act = "notifications";
+            step.say = "Bildirimler.";
+            step.display = "Bildirimler açıldı";
+            return step;
+        }
+        if (n.equals("son uygulamalar") || n.equals("arka plan")) {
+            step.act = "recents";
+            step.say = "Son uygulamalar.";
+            step.display = "Son uygulamalar açıldı";
+            return step;
+        }
+        if (n.endsWith(" ac") || n.endsWith(" acin") || n.endsWith(" acar misin")) {
+            String target = n.replaceAll(" (ac|acin|acar misin)$", "").trim();
+            // Strip common Turkish accusative suffixes attached with apostrophe or bare
+            target = target.replaceAll("['’](yi|yi|yu|yu|i|u|a|e)$", "").trim();
+            target = target.replaceAll(" uygulamasini$", "").replaceAll(" uygulamasin$", "").trim();
+            String[] words = target.split("\\s+");
+            if (!target.isEmpty() && words.length <= 2
+                    && !target.equals("ekrani") && !target.equals("sesi")
+                    && !target.equals("wifi") && !target.equals("bluetooth")
+                    && !target.equals("feneri") && !target.equals("fener")) {
+                step.act = "open";
+                step.text = target;
+                step.say = target + " açılıyor.";
+                step.display = target + " açılıyor";
+                return step;
+            }
+        }
+        return null;
     }
 
     private static int scoreNvidiaModel(String m) {
@@ -781,6 +887,7 @@ public class AiOrchestrator {
         }
 
         // 5. Route Across Unified Multi-Provider Queue with Automatic Token-Exhaustion Failover
+        ensureAutoDiscoveredModels(ctx);
         boolean hasImage = (mainScreenJpeg != null && mainScreenJpeg.length > 0);
         List<ModelRoute> routes = buildUnifiedCandidateRoutes(ctx, mode, hasImage);
         if (routes.isEmpty()) {
@@ -789,14 +896,22 @@ public class AiOrchestrator {
 
         String appsSummary = ctx != null ? SkyDiveAccessibilityService.getInstalledAppsSummary(ctx) : "";
         List<CognitiveMemory.TurnRecord> convHistory = CognitiveMemory.getSessionTurnsSnapshot();
-        boolean webSearch = ctx == null || ToolRegistry.isToolEnabled(ctx, "web_search");
+        boolean webToolAllowed = ctx == null || ToolRegistry.isToolEnabled(ctx, "web_search");
+        String lowPrompt = validatedPrompt.toLowerCase(Locale.ROOT);
+        boolean needsWeb = intent == IntentType.RESEARCH_GROUNDED
+                || lowPrompt.contains("araştır") || lowPrompt.contains("arastir")
+                || lowPrompt.contains("google") || lowPrompt.contains("internette")
+                || lowPrompt.contains("haber") || lowPrompt.contains("fiyat")
+                || lowPrompt.contains("hava") || lowPrompt.contains("güncel")
+                || lowPrompt.contains("guncel") || lowPrompt.contains("bugün");
+        boolean webSearch = webToolAllowed && needsWeb;
 
         GeminiClient.AgentStep winningStep = null;
         ModelRoute winningRoute = null;
         List<String> failedOverFrom = new ArrayList<>();
         Exception lastException = null;
 
-        int maxTries = Math.min(routes.size(), 7);
+        int maxTries = Math.min(routes.size(), "ultra".equals(mode) ? 7 : 5);
         for (int i = 0; i < maxTries; i++) {
             ModelRoute candidate = routes.get(i);
             try {
@@ -1099,6 +1214,8 @@ public class AiOrchestrator {
             );
         }
 
+        boolean ultra = "ultra".equals(mode);
+
         if ("nvidia".equals(route.provider)) {
             String nvKey = getEffectiveKey(ctx, "nvidia");
             return callOpenAiCompatibleEndpoint(
@@ -1106,6 +1223,7 @@ public class AiOrchestrator {
                     nvKey,
                     route.modelId,
                     route.supportsVision,
+                    ultra,
                     systemContextBlock,
                     appsSummary,
                     convHistory,
@@ -1127,6 +1245,7 @@ public class AiOrchestrator {
                     omKey,
                     route.modelId,
                     route.supportsVision,
+                    ultra,
                     systemContextBlock,
                     appsSummary,
                     convHistory,
@@ -1153,6 +1272,7 @@ public class AiOrchestrator {
                     oaKey,
                     route.modelId,
                     route.supportsVision,
+                    ultra,
                     systemContextBlock,
                     appsSummary,
                     convHistory,
@@ -1171,6 +1291,7 @@ public class AiOrchestrator {
             return callAnthropicEndpoint(
                     anKey,
                     route.modelId,
+                    ultra,
                     systemContextBlock,
                     appsSummary,
                     convHistory,
@@ -1196,6 +1317,7 @@ public class AiOrchestrator {
             String apiKey,
             String modelId,
             boolean tryVisionFirst,
+            boolean ultra,
             String systemContextBlock,
             String appsSummary,
             List<CognitiveMemory.TurnRecord> convHistory,
@@ -1214,12 +1336,12 @@ public class AiOrchestrator {
 
         boolean attachImages = tryVisionFirst && mainJpeg != null && mainJpeg.length > 0;
         try {
-            return executeOpenAiChatRequest(baseUrl, apiKey, modelId, fullSystemPrompt,
+            return executeOpenAiChatRequest(baseUrl, apiKey, modelId, ultra, fullSystemPrompt,
                     convHistory, userTextPayload, attachImages ? mainJpeg : null, attachImages ? zoomJpeg : null);
         } catch (ProviderHttpException e) {
             // If a text-only NVIDIA/OpenAI model rejected image_url (400 or 422), retry instantly with UI-Tree text!
             if (attachImages && (e.code == 400 || e.code == 422)) {
-                return executeOpenAiChatRequest(baseUrl, apiKey, modelId, fullSystemPrompt,
+                return executeOpenAiChatRequest(baseUrl, apiKey, modelId, ultra, fullSystemPrompt,
                         convHistory, userTextPayload, null, null);
             }
             throw e;
@@ -1230,6 +1352,7 @@ public class AiOrchestrator {
             String baseUrl,
             String apiKey,
             String modelId,
+            boolean ultra,
             String systemPrompt,
             List<CognitiveMemory.TurnRecord> convHistory,
             String userTextPayload,
@@ -1271,15 +1394,15 @@ public class AiOrchestrator {
                 .put("model", modelId)
                 .put("messages", messages)
                 .put("temperature", 0.2)
-                .put("max_tokens", 4096);
+                .put("max_tokens", ultra ? 4096 : 2048);
 
         URL url = URI.create(baseUrl + "/chat/completions").toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         try {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(75000);
+            conn.setConnectTimeout(ultra ? 15000 : 8000);
+            conn.setReadTimeout(ultra ? 60000 : 25000);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -1313,6 +1436,7 @@ public class AiOrchestrator {
     private static GeminiClient.AgentStep callAnthropicEndpoint(
             String apiKey,
             String modelId,
+            boolean ultra,
             String systemContextBlock,
             String appsSummary,
             List<CognitiveMemory.TurnRecord> convHistory,
@@ -1358,7 +1482,7 @@ public class AiOrchestrator {
 
         JSONObject body = new JSONObject()
                 .put("model", modelId)
-                .put("max_tokens", 4096)
+                .put("max_tokens", ultra ? 4096 : 2048)
                 .put("system", fullSystemPrompt)
                 .put("messages", messages);
 
@@ -1367,8 +1491,8 @@ public class AiOrchestrator {
         try {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(75000);
+            conn.setConnectTimeout(ultra ? 15000 : 8000);
+            conn.setReadTimeout(ultra ? 60000 : 25000);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("x-api-key", apiKey.trim());
             conn.setRequestProperty("anthropic-version", "2023-06-01");
